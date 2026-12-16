@@ -21,7 +21,11 @@ from supabase import Client, create_client
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
-app = Flask(__name__, template_folder="templates", static_folder="static")
+app = Flask(
+    __name__,
+    template_folder=os.path.join(BASE_DIR, "templates"),
+    static_folder=os.path.join(BASE_DIR, "static"),
+)
 app.secret_key = os.getenv("FLASK_SECRET_KEY", "evsu-oc-dtms-dev-secret-key")
 
 # Philippine Standard Time (UTC+8, no DST) avoids Windows tzdata dependency issues

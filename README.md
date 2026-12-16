@@ -66,7 +66,21 @@ Open your browser to **http://127.0.0.1:5000**.
 
 ---
 
-## 4. REST API Endpoints
+## 4. Deploy Live on Vercel (Free Public URL)
+
+Vercel supports Python Flask (`app.py`) natively:
+
+1. Push this repository to GitHub.
+2. Go to [vercel.com/new](https://vercel.com/new), sign in with GitHub, and **Import** your `evsu-oc-dtms` repository.
+3. Under **Environment Variables**, add:
+   - `SUPABASE_URL` = your base Supabase Project URL (e.g. `https://<project-ref>.supabase.co`)
+   - `SUPABASE_KEY` = your Supabase API key
+   - `FLASK_SECRET_KEY` = a strong random secret string
+4. Click **Deploy** — Vercel serves static assets from `public/` and routes Flask requests through `app.py`.
+
+---
+
+## 5. REST API Endpoints
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
