@@ -475,5 +475,85 @@ INSERT INTO public.document_transactions (
     )
 ON CONFLICT (id) DO NOTHING;
 
+-- -----------------------------------------------------------------------------
+-- 11. HUMAN-READABLE SUPABASE VIEWS (Resolve UUIDs to Names & Office Codes)
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE VIEW public.v_transaction_history
+WITH (security_invoker = true) AS
+SELECT
+    dt.id AS transaction_id,
+    TO_CHAR(dt.transaction_date AT TIME ZONE 'Asia/Manila', 'Mon DD, YYYY HH12:MI AM') AS transaction_date_pht,
+    dt.transaction_date,
+    d.reference_no,
+    d.subject AS document_subject,
+    d.document_type,
+    d.direction,
+    dt.action_type,
+    dt.status_after,
+    COALESCE(fo.code, 'EXT/INIT') AS from_office_code,
+    fo.name AS from_office_name,
+    to_off.code AS to_office_code,
+    to_off.name AS to_office_name,
+    hb.full_name AS handled_by_name,
+    hb.designation AS handled_by_designation,
+    dt.remarks,
+    dt.created_at
+FROM public.document_transactions dt
+LEFT JOIN public.documents d ON d.id = dt.document_id
+LEFT JOIN public.offices fo ON fo.id = dt.from_office_id
+LEFT JOIN public.offices to_off ON to_off.id = dt.to_office_id
+LEFT JOIN public.contacts hb ON hb.id = dt.handled_by_id
+ORDER BY dt.transaction_date DESC, dt.created_at DESC;
+
+CREATE OR REPLACE VIEW public.v_documents_overview
+WITH (security_invoker = true) AS
+SELECT
+    d.id AS document_id,
+    d.reference_no,
+    d.direction,
+    d.document_type,
+    d.subject,
+    d.status,
+    s.full_name AS sender_name,
+    COALESCE(s.external_organization, so.name) AS sender_organization,
+    r.full_name AS recipient_name,
+    oo.code AS originating_office_code,
+    oo.name AS originating_office_name,
+    co.code AS current_office_code,
+    co.name AS current_office_name,
+    ap.full_name AS assigned_personnel_name,
+    TO_CHAR(d.date_received_or_sent AT TIME ZONE 'Asia/Manila', 'Mon DD, YYYY HH12:MI AM') AS date_received_or_sent_pht,
+    d.date_received_or_sent,
+    d.description,
+    d.updated_at
+FROM public.documents d
+LEFT JOIN public.contacts s ON s.id = d.sender_id
+LEFT JOIN public.offices so ON so.id = s.office_id
+LEFT JOIN public.contacts r ON r.id = d.recipient_id
+LEFT JOIN public.offices oo ON oo.id = d.originating_office_id
+LEFT JOIN public.offices co ON co.id = d.current_office_id
+LEFT JOIN public.contacts ap ON ap.id = d.assigned_personnel_id
+ORDER BY d.date_received_or_sent DESC, d.created_at DESC;
+
+CREATE OR REPLACE VIEW public.v_contacts_directory
+WITH (security_invoker = true) AS
+SELECT
+    c.id AS contact_id,
+    c.full_name,
+    CASE WHEN c.is_staff THEN 'EVSU-OC Staff' ELSE 'External' END AS classification,
+    c.designation,
+    o.code AS office_code,
+    o.name AS office_name,
+    c.external_organization,
+    c.email,
+    c.phone,
+    c.created_at
+FROM public.contacts c
+LEFT JOIN public.offices o ON o.id = c.office_id
+ORDER BY c.is_staff DESC, c.full_name ASC;
+
+GRANT SELECT ON public.v_transaction_history, public.v_documents_overview, public.v_contacts_directory
+    TO anon, authenticated, service_role;
+
 -- Refresh PostgREST schema cache immediately
 NOTIFY pgrst, 'reload schema';
