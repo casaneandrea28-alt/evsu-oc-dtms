@@ -1,0 +1,832 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Student Portal | EVSU – Ormoc Campus DTMS</title>
+  <link rel="icon" type="image/png" href="/static/images/evsu-logo.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Newsreader:opsz,wght@6..72,600;6..72,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            evsu: {
+              maroon: "#7B1113",
+              maroonDark: "#560A0C",
+              maroonSoft: "#FDF2F2",
+              gold: "#F3B21B",
+              goldDark: "#B97D04",
+              goldSoft: "#FEF8E6",
+            },
+          },
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', "system-ui", "sans-serif"],
+            serif: ['"Newsreader"', "Georgia", "serif"],
+            mono: ['"JetBrains Mono"', "monospace"],
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    body {
+      background-color: #f6f4ef;
+      background-image: radial-gradient(rgba(123, 17, 19, 0.035) 1px, transparent 1px);
+      background-size: 22px 22px;
+      color: #1e293b;
+      font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+    }
+    .institutional-masthead {
+      background: linear-gradient(135deg, #560a0c 0%, #7b1113 55%, #650d0f 100%);
+      border-bottom: 4px solid #f3b21b;
+    }
+    .kpi-card { transition: transform 160ms ease, box-shadow 160ms ease; }
+    .kpi-card:hover { transform: translateY(-2px); box-shadow: 0 10px 22px -10px rgba(86, 10, 12, 0.22); }
+    .kpi-active { box-shadow: 0 0 0 2px #f3b21b, 0 12px 24px -10px rgba(123, 17, 19, 0.28); }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased">
+  <!-- Student Portal Header -->
+  <header class="institutional-masthead text-white shadow-md">
+    <div class="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div class="flex items-center gap-4">
+          <div class="w-14 h-14 rounded-full bg-white p-1 shadow-lg ring-2 ring-evsu-gold/90 shrink-0 flex items-center justify-center">
+            <img src="/static/images/evsu-logo.png" alt="EVSU Seal" class="w-full h-full object-contain rounded-full" />
+          </div>
+          <div>
+            <p class="text-[11px] font-semibold tracking-[0.18em] uppercase text-evsu-gold">
+              EVSU &ndash; Ormoc Campus &bull; Student Document Portal
+            </p>
+            <h1 class="font-serif text-xl sm:text-2xl font-bold text-white leading-snug">
+              My Document Submissions &amp; Tracker
+            </h1>
+            <div class="flex flex-wrap items-center gap-2 text-xs text-rose-100/90 mt-1">
+              <span class="font-semibold text-white">{{ current_user.full_name }}</span>
+              {% if current_user.student_id_no %}
+              <span class="font-mono px-2 py-0.5 rounded bg-black/25 border border-white/15 text-evsu-gold">
+                ID: {{ current_user.student_id_no }}
+              </span>
+              {% endif %}
+              {% if current_user.program_or_department %}
+              <span class="px-2 py-0.5 rounded bg-black/20 border border-white/15">
+                {{ current_user.program_or_department }}{% if current_user.year_level %} ({{ current_user.year_level }}){% endif %}
+              </span>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onclick="openSubmitModal()"
+            class="inline-flex items-center gap-2 bg-evsu-gold hover:bg-amber-400 text-evsu-maroonDark font-bold text-sm px-4 py-2 rounded-lg shadow-sm transition"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+            </svg>
+            Submit Document
+          </button>
+          <a
+            href="/logout"
+            class="inline-flex items-center gap-1.5 bg-black/25 hover:bg-black/40 border border-white/20 text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition"
+          >
+            Logout
+          </a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <!-- Student KPI Summary Cards -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <button
+        type="button"
+        data-stu-kpi=""
+        onclick="quickStudentFilter('')"
+        class="kpi-card text-left rounded-xl bg-gradient-to-br from-evsu-maroon to-evsu-maroonDark text-white p-4 shadow-sm border border-evsu-maroonDark"
+      >
+        <span class="text-[11px] font-bold uppercase tracking-wider text-evsu-gold">Total Submitted</span>
+        <div id="kpiStuTotal" class="font-serif text-3xl font-bold mt-2 leading-none">0</div>
+        <p class="text-[11px] text-rose-100/80 mt-2">All requests you submitted</p>
+      </button>
+
+      <button
+        type="button"
+        data-stu-kpi="IN_PROGRESS"
+        onclick="quickStudentFilter('IN_PROGRESS')"
+        class="kpi-card text-left rounded-xl bg-white p-4 shadow-sm border border-slate-200 border-t-4 border-t-amber-500"
+      >
+        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">In Progress / Pending</span>
+        <div id="kpiStuInProgress" class="font-serif text-3xl font-bold text-slate-900 mt-2 leading-none">0</div>
+        <p class="text-[11px] text-slate-500 mt-2">Pending, Received, Forwarded, Acknowledged</p>
+      </button>
+
+      <button
+        type="button"
+        data-stu-kpi="Completed"
+        onclick="quickStudentFilter('Completed')"
+        class="kpi-card text-left rounded-xl bg-white p-4 shadow-sm border border-slate-200 border-t-4 border-t-emerald-600"
+      >
+        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Completed</span>
+        <div id="kpiStuCompleted" class="font-serif text-3xl font-bold text-slate-900 mt-2 leading-none">0</div>
+        <p class="text-[11px] text-slate-500 mt-2">Processed &amp; approved / released</p>
+      </button>
+
+      <button
+        type="button"
+        data-stu-kpi="Returned"
+        onclick="quickStudentFilter('Returned')"
+        class="kpi-card text-left rounded-xl bg-white p-4 shadow-sm border border-slate-200 border-t-4 border-t-rose-600"
+      >
+        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Returned</span>
+        <div id="kpiStuReturned" class="font-serif text-3xl font-bold text-rose-700 mt-2 leading-none">0</div>
+        <p class="text-[11px] text-slate-500 mt-2">Needs revision or extra requirements</p>
+      </button>
+    </section>
+
+    <!-- Submissions Tracker Panel -->
+    <section class="bg-white rounded-2xl shadow-sm border border-[#E5E0D8] p-4 sm:p-6 space-y-4">
+      <div class="flex flex-col md:flex-row md:items-end justify-between gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1">
+          <div>
+            <label for="stuSearch" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
+              Search My Submissions
+            </label>
+            <input
+              id="stuSearch"
+              type="text"
+              placeholder="Reference no., subject, office..."
+              oninput="debouncedLoadStudentDocs()"
+              class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-evsu-maroon/25 focus:border-evsu-maroon"
+            />
+          </div>
+
+          <div>
+            <label for="stuStatusFilter" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
+              Status
+            </label>
+            <select
+              id="stuStatusFilter"
+              onchange="loadStudentDocuments()"
+              class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-evsu-maroon/25 focus:border-evsu-maroon"
+            >
+              <option value="">All Statuses</option>
+              <option value="IN_PROGRESS">In Progress / Pending</option>
+              <option value="Pending">Pending</option>
+              <option value="Received">Received</option>
+              <option value="Forwarded">Forwarded</option>
+              <option value="Acknowledged">Acknowledged</option>
+              <option value="Completed">Completed</option>
+              <option value="Returned">Returned</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onclick="resetStudentFilters()"
+            class="px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg"
+          >
+            Reset
+          </button>
+          <button
+            type="button"
+            onclick="loadStudentDocuments()"
+            class="px-3 py-2 text-xs font-semibold text-evsu-maroon bg-evsu-maroonSoft hover:bg-rose-100 border border-rose-200 rounded-lg"
+          >
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      <div class="border border-slate-200 rounded-xl overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="min-w-full divide-y divide-slate-200 text-sm">
+            <thead class="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <tr>
+                <th class="px-4 py-3 text-left">Reference &amp; Date</th>
+                <th class="px-4 py-3 text-left">Document &amp; Purpose</th>
+                <th class="px-4 py-3 text-left">Target &amp; Current Office</th>
+                <th class="px-4 py-3 text-left">Attachments</th>
+                <th class="px-4 py-3 text-left">Status</th>
+                <th class="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="stuDocsBody" class="divide-y divide-slate-100 bg-white">
+              <tr>
+                <td colspan="6" class="px-6 py-12 text-center text-slate-400">Loading your submissions...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL: SUBMIT NEW STUDENT DOCUMENT WITH ATTACHMENTS -->
+  <div
+    id="submitDocModal"
+    class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+    onclick="if (event.target === this) closeModal('submitDocModal')"
+  >
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="bg-evsu-maroon text-white px-6 py-4 flex items-center justify-between border-b-2 border-evsu-gold">
+        <div>
+          <p class="text-[11px] uppercase tracking-wider font-semibold text-evsu-gold">Student Document Submission</p>
+          <h3 class="text-lg font-bold">Submit Document / Request to EVSU-OC Office</h3>
+        </div>
+        <button type="button" onclick="closeModal('submitDocModal')" class="text-rose-100 hover:text-white p-1 rounded-lg">&times;</button>
+      </div>
+
+      <form id="submitDocForm" onsubmit="submitStudentDocument(event)" class="overflow-y-auto p-6 space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="stuTargetOffice" class="block text-xs font-semibold text-slate-700 mb-1">
+              Target Receiving Office <span class="text-rose-600">*</span>
+            </label>
+            <select
+              id="stuTargetOffice"
+              required
+              class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-evsu-maroon/25 focus:border-evsu-maroon"
+            >
+              <option value="">-- Select EVSU-OC Office --</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="stuDocType" class="block text-xs font-semibold text-slate-700 mb-1">
+              Document Type <span class="text-rose-600">*</span>
+            </label>
+            <select
+              id="stuDocType"
+              required
+              class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-evsu-maroon/25 focus:border-evsu-maroon"
+            >
+              <option value="Request Letter">Request Letter</option>
+              <option value="Clearance Form">Clearance Form</option>
+              <option value="Excuse Letter">Excuse Letter</option>
+              <option value="Scholarship Document">Scholarship Document</option>
+              <option value="Enrollment / Academic Form">Enrollment / Academic Form</option>
+              <option value="Application">Application</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label for="stuSubject" class="block text-xs font-semibold text-slate-700 mb-1">
+            Subject / Document Title <span class="text-rose-600">*</span>
+          </label>
+          <input
+            id="stuSubject"
+            type="text"
+            required
+            maxlength="255"
+            placeholder="e.g., Request for Certificate of Good Moral Character"
+            class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-evsu-maroon/25 focus:border-evsu-maroon"
+          />
+        </div>
+
+        <div>
+          <label for="stuPurpose" class="block text-xs font-semibold text-slate-700 mb-1">
+            Purpose / Details
+          </label>
+          <textarea
+            id="stuPurpose"
+            rows="3"
+            placeholder="State your purpose, semester/academic year, or special notes for the receiving office..."
+            class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-evsu-maroon/25 focus:border-evsu-maroon"
+          ></textarea>
+        </div>
+
+        <!-- Multi-File Attachment Picker -->
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">
+            Attach Supporting Files / Images (PDF, PNG, JPG, JPEG, WEBP, DOC, DOCX &bull; max 10 MB each)
+          </label>
+          <label
+            for="stuFilesInput"
+            class="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-evsu-maroon rounded-xl p-5 bg-slate-50 hover:bg-evsu-maroonSoft/40 cursor-pointer transition"
+          >
+            <svg class="w-7 h-7 text-evsu-maroon mb-1.5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 16.5V9.75m0 0 3 3m-3-3-3 3M6.75 19.5a4.5 4.5 0 0 1-1.41-8.775 5.25 5.25 0 0 1 10.233-2.33 3 3 0 0 1 3.758 3.848A3.752 3.752 0 0 1 18 19.5H6.75Z" />
+            </svg>
+            <span class="text-xs font-semibold text-slate-700">Click to select multiple files or images</span>
+            <span class="text-[11px] text-slate-500 mt-0.5">Scanned letters, IDs, receipts, or PDFs</span>
+            <input
+              id="stuFilesInput"
+              type="file"
+              multiple
+              accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx"
+              onchange="onStudentFilesSelected(event)"
+              class="sr-only"
+            />
+          </label>
+          <div id="stuSelectedFilesList" class="mt-2.5 space-y-2"></div>
+        </div>
+
+        <div class="pt-4 border-t border-slate-200 flex items-center justify-end gap-2.5">
+          <button
+            type="button"
+            onclick="closeModal('submitDocModal')"
+            class="px-4 py-2 text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+          >
+            Cancel
+          </button>
+          <button
+            id="stuSubmitBtn"
+            type="submit"
+            class="px-5 py-2 text-sm font-bold text-white bg-evsu-maroon hover:bg-evsu-maroonDark rounded-lg shadow-sm"
+          >
+            Submit Document
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD EXTRA ATTACHMENTS TO EXISTING SUBMISSION -->
+  <div
+    id="addAttachmentModal"
+    class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+    onclick="if (event.target === this) closeModal('addAttachmentModal')"
+  >
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+      <div class="bg-evsu-maroon text-white px-5 py-3.5 flex items-center justify-between border-b-2 border-evsu-gold">
+        <h3 class="text-base font-bold">Upload Additional Attachments</h3>
+        <button type="button" onclick="closeModal('addAttachmentModal')" class="text-rose-100 hover:text-white">&times;</button>
+      </div>
+      <form onsubmit="submitExtraAttachments(event)" class="p-5 space-y-4">
+        <input type="hidden" id="extraAttDocId" />
+        <p id="extraAttDocLabel" class="text-xs font-mono text-evsu-maroon font-bold"></p>
+        <input
+          id="extraAttInput"
+          type="file"
+          multiple
+          required
+          accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx"
+          class="w-full text-xs border border-slate-300 rounded-lg p-2 bg-slate-50"
+        />
+        <div class="flex justify-end gap-2">
+          <button type="button" onclick="closeModal('addAttachmentModal')" class="px-3.5 py-2 text-xs font-semibold bg-slate-100 rounded-lg">Cancel</button>
+          <button id="extraAttBtn" type="submit" class="px-4 py-2 text-xs font-bold text-white bg-evsu-maroon rounded-lg">Upload Files</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: TRACK PROGRESS TIMELINE -->
+  <div
+    id="stuTimelineModal"
+    class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+    onclick="if (event.target === this) closeModal('stuTimelineModal')"
+  >
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="bg-evsu-maroon text-white px-6 py-4 flex items-center justify-between border-b-2 border-evsu-gold">
+        <div>
+          <p class="text-[11px] uppercase tracking-wider font-semibold text-evsu-gold">Real-Time Tracking</p>
+          <h3 class="text-lg font-bold">Document Progress &amp; Remarks</h3>
+        </div>
+        <button type="button" onclick="closeModal('stuTimelineModal')" class="text-rose-100 hover:text-white">&times;</button>
+      </div>
+      <div class="overflow-y-auto p-6 space-y-5">
+        <div id="stuTimelineHeader" class="rounded-xl bg-slate-50 border border-slate-200 p-4"></div>
+        <div>
+          <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">Routing &amp; Status History</h4>
+          <div id="stuTimelineSteps" class="space-y-4"></div>
+        </div>
+      </div>
+      <div class="px-6 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+        <button type="button" onclick="closeModal('stuTimelineModal')" class="px-4 py-2 text-xs font-semibold bg-slate-200 hover:bg-slate-300 rounded-lg">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ATTACHMENT PREVIEW (IMAGE / PDF / DOWNLOAD) -->
+  <div
+    id="previewModal"
+    class="hidden fixed inset-0 z-[55] bg-slate-950/75 backdrop-blur-[2px] flex items-center justify-center p-4"
+    onclick="if (event.target === this) closeModal('previewModal')"
+  >
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between">
+        <div class="min-w-0">
+          <p class="text-[10px] uppercase tracking-wider text-evsu-gold font-semibold">Attachment Preview</p>
+          <h3 id="previewFileName" class="text-sm font-bold truncate"></h3>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <a
+            id="previewDownloadLink"
+            href="#"
+            target="_blank"
+            rel="noopener noreferrer"
+            download
+            class="px-3 py-1.5 text-xs font-bold bg-evsu-gold text-evsu-maroonDark rounded-lg hover:bg-amber-400"
+          >
+            Open / Download
+          </a>
+          <button type="button" onclick="closeModal('previewModal')" class="text-slate-300 hover:text-white px-2 text-lg">&times;</button>
+        </div>
+      </div>
+      <div id="previewContent" class="p-4 bg-slate-100 flex-1 overflow-auto flex items-center justify-center min-h-[340px]"></div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <script>
+    const state = {
+      offices: [],
+      documents: [],
+      selectedFiles: [],
+      searchTimer: null,
+    };
+
+    const STATUS_BADGE_MAP = {
+      Received: "bg-sky-50 text-sky-800 border-sky-200",
+      Pending: "bg-amber-50 text-amber-900 border-amber-300",
+      Forwarded: "bg-indigo-50 text-indigo-800 border-indigo-200",
+      Acknowledged: "bg-teal-50 text-teal-800 border-teal-200",
+      Completed: "bg-emerald-50 text-emerald-800 border-emerald-200",
+      Returned: "bg-rose-50 text-rose-800 border-rose-300",
+    };
+
+    function escHtml(v) {
+      if (v === null || v === undefined) return "";
+      return String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+
+    function formatDateTime(iso) {
+      if (!iso) return "—";
+      const dt = new Date(iso);
+      if (Number.isNaN(dt.getTime())) return escHtml(iso);
+      return dt.toLocaleString("en-PH", {
+        timeZone: "Asia/Manila",
+        year: "numeric", month: "short", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: true,
+      });
+    }
+
+    function formatBytes(bytes) {
+      if (!bytes) return "";
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function statusPillHtml(status) {
+      const cls = STATUS_BADGE_MAP[status] || "bg-slate-100 text-slate-700 border-slate-200";
+      return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${cls}">${escHtml(status)}</span>`;
+    }
+
+    function showToast(msg, type = "success") {
+      const c = document.getElementById("toastContainer");
+      const cls = type === "error" ? "bg-rose-900 border-rose-700" : "bg-emerald-900 border-emerald-700";
+      const el = document.createElement("div");
+      el.className = `pointer-events-auto rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium text-white shadow-lg flex items-center justify-between gap-2 ${cls}`;
+      el.innerHTML = `<span>${escHtml(msg)}</span><button type="button" onclick="this.parentElement.remove()" class="text-white/75 hover:text-white">&times;</button>`;
+      c.appendChild(el);
+      setTimeout(() => { if (el.parentElement) el.remove(); }, 4500);
+    }
+
+    function openModal(id) { document.getElementById(id).classList.remove("hidden"); }
+    function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        ["submitDocModal", "addAttachmentModal", "stuTimelineModal", "previewModal"].forEach(closeModal);
+      }
+    });
+
+    async function loadOffices() {
+      const resp = await fetch("/api/offices");
+      const data = await resp.json();
+      state.offices = (data.offices || []).filter((o) => o.code !== "EXT");
+      const sel = document.getElementById("stuTargetOffice");
+      sel.innerHTML = `<option value="">-- Select EVSU-OC Office --</option>` +
+        state.offices.map((o) => `<option value="${escHtml(o.id)}">[${escHtml(o.code)}] ${escHtml(o.name)}</option>`).join("");
+    }
+
+    async function loadStudentDocuments() {
+      const search = document.getElementById("stuSearch").value.trim();
+      const status = document.getElementById("stuStatusFilter").value;
+      const params = new URLSearchParams();
+      if (search) params.set("search", search);
+      if (status) params.set("status", status);
+
+      document.querySelectorAll("[data-stu-kpi]").forEach((card) => {
+        card.classList.toggle("kpi-active", card.dataset.stuKpi === status && status !== "");
+      });
+
+      try {
+        const qs = params.toString();
+        const resp = await fetch(`/api/student/documents${qs ? "?" + qs : ""}`);
+        if (resp.status === 401) { window.location.href = "/login"; return; }
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || "Failed to load submissions.");
+
+        const s = data.summary || {};
+        document.getElementById("kpiStuTotal").textContent = s.total_submitted ?? 0;
+        document.getElementById("kpiStuInProgress").textContent = s.in_progress ?? 0;
+        document.getElementById("kpiStuCompleted").textContent = s.completed ?? 0;
+        document.getElementById("kpiStuReturned").textContent = s.returned ?? 0;
+
+        state.documents = data.documents || [];
+        renderStudentDocs(state.documents);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+
+    function debouncedLoadStudentDocs() {
+      clearTimeout(state.searchTimer);
+      state.searchTimer = setTimeout(loadStudentDocuments, 220);
+    }
+
+    function quickStudentFilter(val) {
+      const el = document.getElementById("stuStatusFilter");
+      el.value = (val && el.value === val) ? "" : val;
+      loadStudentDocuments();
+    }
+
+    function resetStudentFilters() {
+      document.getElementById("stuSearch").value = "";
+      document.getElementById("stuStatusFilter").value = "";
+      loadStudentDocuments();
+    }
+
+    function renderAttachmentChips(attachments) {
+      if (!attachments || !attachments.length) {
+        return `<span class="text-xs text-slate-400 italic">No files</span>`;
+      }
+      return `<div class="flex flex-wrap gap-1.5">` +
+        attachments.map((a) => {
+          const isImg = (a.mime_type || "").startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(a.file_name || "");
+          const badge = isImg ? "IMG" : ((a.file_name || "").toLowerCase().endsWith(".pdf") ? "PDF" : "FILE");
+          return `
+            <button
+              type="button"
+              onclick="openAttachmentPreview('${escHtml(a.public_url)}', '${escHtml(a.file_name)}', '${escHtml(a.mime_type || "")}')"
+              class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-100 hover:bg-evsu-goldSoft text-slate-700 hover:text-evsu-maroon border border-slate-200 transition max-w-[190px]"
+              title="${escHtml(a.file_name)}"
+            >
+              <span class="font-mono text-[9px] font-bold px-1 rounded bg-evsu-maroon/10 text-evsu-maroon">${badge}</span>
+              <span class="truncate">${escHtml(a.file_name)}</span>
+            </button>
+          `;
+        }).join("") +
+      `</div>`;
+    }
+
+    function renderStudentDocs(docs) {
+      const body = document.getElementById("stuDocsBody");
+      if (!docs.length) {
+        body.innerHTML = `
+          <tr>
+            <td colspan="6" class="px-6 py-12 text-center">
+              <p class="text-sm font-semibold text-slate-600">No submitted documents found.</p>
+              <button type="button" onclick="openSubmitModal()" class="mt-3 px-4 py-2 text-xs font-bold bg-evsu-maroon text-white rounded-lg">+ Submit Your First Document</button>
+            </td>
+          </tr>
+        `;
+        return;
+      }
+
+      body.innerHTML = docs.map((doc) => {
+        const target = doc.originating_office ? `[${doc.originating_office.code}] ${doc.originating_office.name}` : "—";
+        const current = doc.current_office ? `[${doc.current_office.code}] ${doc.current_office.name}` : "—";
+        return `
+          <tr class="hover:bg-slate-50/85 align-top">
+            <td class="px-4 py-3.5 whitespace-nowrap">
+              <div class="font-mono text-xs font-bold text-evsu-maroon">${escHtml(doc.reference_no)}</div>
+              <div class="text-[11px] text-slate-500 mt-1">${escHtml(formatDateTime(doc.date_received_or_sent))}</div>
+            </td>
+            <td class="px-4 py-3.5 max-w-[300px]">
+              <span class="inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-evsu-goldSoft text-evsu-goldDark border border-amber-200 mb-1">${escHtml(doc.document_type)}</span>
+              <div class="font-semibold text-slate-900 leading-snug">${escHtml(doc.subject)}</div>
+              ${doc.description ? `<p class="text-xs text-slate-500 mt-1 line-clamp-2">${escHtml(doc.description)}</p>` : ""}
+            </td>
+            <td class="px-4 py-3.5 text-xs space-y-1 min-w-[200px]">
+              <div><span class="text-slate-400 font-semibold">Target:</span> <span class="text-slate-700">${escHtml(target)}</span></div>
+              <div><span class="text-slate-400 font-semibold">Current:</span> <span class="font-semibold text-evsu-maroon">${escHtml(current)}</span></div>
+            </td>
+            <td class="px-4 py-3.5 min-w-[180px]">
+              ${renderAttachmentChips(doc.attachments)}
+            </td>
+            <td class="px-4 py-3.5 whitespace-nowrap">
+              ${statusPillHtml(doc.status)}
+            </td>
+            <td class="px-4 py-3.5 whitespace-nowrap text-right space-x-1.5">
+              <button
+                type="button"
+                onclick="openStuTimeline('${escHtml(doc.id)}')"
+                class="px-3 py-1.5 text-xs font-bold text-white bg-evsu-maroon hover:bg-evsu-maroonDark rounded-lg"
+              >
+                Track Progress
+              </button>
+              <button
+                type="button"
+                onclick="openAddAttachmentModal('${escHtml(doc.id)}', '${escHtml(doc.reference_no)}')"
+                class="px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg"
+              >
+                + File
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function openSubmitModal() {
+      document.getElementById("submitDocForm").reset();
+      state.selectedFiles = [];
+      renderSelectedFilesList();
+      openModal("submitDocModal");
+    }
+
+    function onStudentFilesSelected(event) {
+      const incoming = Array.from(event.target.files || []);
+      state.selectedFiles = [...state.selectedFiles, ...incoming];
+      event.target.value = "";
+      renderSelectedFilesList();
+    }
+
+    function removeSelectedFile(idx) {
+      state.selectedFiles.splice(idx, 1);
+      renderSelectedFilesList();
+    }
+
+    function renderSelectedFilesList() {
+      const list = document.getElementById("stuSelectedFilesList");
+      if (!state.selectedFiles.length) { list.innerHTML = ""; return; }
+      list.innerHTML = state.selectedFiles.map((file, idx) => `
+        <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+          <div class="min-w-0">
+            <span class="font-semibold text-slate-800 truncate block">${escHtml(file.name)}</span>
+            <span class="text-[11px] text-slate-500">${escHtml(formatBytes(file.size))}</span>
+          </div>
+          <button type="button" onclick="removeSelectedFile(${idx})" class="text-rose-700 font-bold hover:underline shrink-0">Remove</button>
+        </div>
+      `).join("");
+    }
+
+    async function submitStudentDocument(event) {
+      event.preventDefault();
+      const btn = document.getElementById("stuSubmitBtn");
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Uploading & Submitting...";
+
+      const formData = new FormData();
+      formData.append("target_office_id", document.getElementById("stuTargetOffice").value);
+      formData.append("document_type", document.getElementById("stuDocType").value);
+      formData.append("subject", document.getElementById("stuSubject").value.trim());
+      formData.append("description", document.getElementById("stuPurpose").value.trim());
+      state.selectedFiles.forEach((f) => formData.append("attachments", f));
+
+      try {
+        const resp = await fetch("/api/student/documents", { method: "POST", body: formData });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.error || "Submission failed.");
+        showToast(`Document ${data.document?.reference_no || ""} submitted!`);
+        closeModal("submitDocModal");
+        await loadStudentDocuments();
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    }
+
+    function openAddAttachmentModal(docId, refNo) {
+      document.getElementById("extraAttDocId").value = docId;
+      document.getElementById("extraAttDocLabel").textContent = `Document: ${refNo}`;
+      document.getElementById("extraAttInput").value = "";
+      openModal("addAttachmentModal");
+    }
+
+    async function submitExtraAttachments(event) {
+      event.preventDefault();
+      const docId = document.getElementById("extraAttDocId").value;
+      const files = document.getElementById("extraAttInput").files;
+      const btn = document.getElementById("extraAttBtn");
+      btn.disabled = true;
+      btn.textContent = "Uploading...";
+
+      const fd = new FormData();
+      Array.from(files).forEach((f) => fd.append("attachments", f));
+
+      try {
+        const resp = await fetch(`/api/documents/${docId}/attachments`, { method: "POST", body: fd });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.error || "Upload failed.");
+        showToast(data.message || "Attachment(s) uploaded.");
+        closeModal("addAttachmentModal");
+        await loadStudentDocuments();
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Upload Files";
+      }
+    }
+
+    async function openStuTimeline(docId) {
+      const header = document.getElementById("stuTimelineHeader");
+      const steps = document.getElementById("stuTimelineSteps");
+      header.innerHTML = `<p class="text-xs text-slate-500">Loading document details...</p>`;
+      steps.innerHTML = `<p class="text-xs text-slate-500">Loading timeline...</p>`;
+      openModal("stuTimelineModal");
+
+      try {
+        const resp = await fetch(`/api/student/documents/${docId}/transactions?order=asc`);
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || "Failed to load timeline.");
+        const doc = data.document;
+        const txs = data.transactions || [];
+
+        header.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
+            <span class="font-mono text-sm font-bold text-evsu-maroon">${escHtml(doc.reference_no)}</span>
+            ${statusPillHtml(doc.status)}
+          </div>
+          <h4 class="text-base font-bold text-slate-900 mt-2">${escHtml(doc.subject)}</h4>
+          ${doc.description ? `<p class="text-xs text-slate-600 mt-1">${escHtml(doc.description)}</p>` : ""}
+          <div class="mt-3 pt-3 border-t border-slate-200 text-xs flex flex-wrap gap-4">
+            <div><span class="font-semibold text-slate-500">Current Location:</span> ${escHtml(doc.current_office ? `[${doc.current_office.code}] ${doc.current_office.name}` : "—")}</div>
+            <div><span class="font-semibold text-slate-500">Attachments:</span></div>
+          </div>
+          <div class="mt-2">${renderAttachmentChips(doc.attachments)}</div>
+        `;
+
+        steps.innerHTML = txs.map((tx, idx) => {
+          const isLatest = idx === txs.length - 1;
+          const fromLabel = tx.from_office ? `[${tx.from_office.code}] ${tx.from_office.name}` : "Student Portal";
+          const toLabel = tx.to_office ? `[${tx.to_office.code}] ${tx.to_office.name}` : "Current Office";
+          const handler = tx.handled_by_profile?.full_name || tx.handled_by?.full_name || "Office Staff";
+          return `
+            <div class="relative pl-8 pb-4 ${idx < txs.length - 1 ? "border-l-2 border-slate-200 ml-3" : "ml-3"}">
+              <span class="absolute -left-[13px] top-0 w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold ${isLatest ? "bg-evsu-maroon text-evsu-gold ring-4 ring-evsu-goldSoft" : "bg-slate-200 text-slate-700"}">${idx + 1}</span>
+              <div class="rounded-xl border ${isLatest ? "border-evsu-maroon/25 bg-rose-50/30" : "border-slate-200 bg-white"} p-3.5 space-y-1.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-bold text-slate-900">${escHtml(tx.action_type)}</span>
+                    ${statusPillHtml(tx.status_after)}
+                  </div>
+                  <span class="font-mono text-[11px] text-slate-500">${escHtml(formatDateTime(tx.transaction_date))}</span>
+                </div>
+                <div class="text-xs text-slate-700">${escHtml(fromLabel)} &rarr; <strong class="text-evsu-maroon">${escHtml(toLabel)}</strong></div>
+                <div class="text-xs text-slate-600"><span class="font-semibold">Handled by:</span> ${escHtml(handler)}</div>
+                ${tx.remarks ? `<div class="text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">${escHtml(tx.remarks)}</div>` : ""}
+              </div>
+            </div>
+          `;
+        }).join("");
+      } catch (err) {
+        steps.innerHTML = `<p class="text-sm text-rose-700">${escHtml(err.message)}</p>`;
+      }
+    }
+
+    function openAttachmentPreview(url, fileName, mimeType) {
+      document.getElementById("previewFileName").textContent = fileName;
+      document.getElementById("previewDownloadLink").href = url;
+      const box = document.getElementById("previewContent");
+      const lower = (fileName || "").toLowerCase();
+
+      if ((mimeType || "").startsWith("image/") || /\.(png|jpe?g|webp|gif)$/.test(lower)) {
+        box.innerHTML = `<img src="${escHtml(url)}" alt="${escHtml(fileName)}" class="max-h-[72vh] max-w-full rounded-lg shadow border border-slate-200 object-contain" />`;
+      } else if (mimeType === "application/pdf" || lower.endsWith(".pdf")) {
+        box.innerHTML = `<iframe src="${escHtml(url)}" class="w-full h-[72vh] rounded-lg border border-slate-300 bg-white"></iframe>`;
+      } else {
+        box.innerHTML = `
+          <div class="text-center p-8 space-y-3">
+            <p class="text-sm font-semibold text-slate-700">Inline preview is unavailable for ${escHtml(fileName)}.</p>
+            <a href="${escHtml(url)}" target="_blank" rel="noopener noreferrer" download class="inline-block px-4 py-2 text-xs font-bold bg-evsu-maroon text-white rounded-lg">Download File</a>
+          </div>
+        `;
+      }
+      openModal("previewModal");
+    }
+
+    document.addEventListener("DOMContentLoaded", async () => {
+      await loadOffices();
+      await loadStudentDocuments();
+    });
+  </script>
+</body>
+</html>

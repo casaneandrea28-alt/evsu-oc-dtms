@@ -1,6 +1,6 @@
 # EVSU – Ormoc Campus Document Transaction and Monitoring System (EVSU-OC DTMS)
 
-A campus-based web application for registering, routing, confirming, and monitoring official documents across offices and departments of **Eastern Visayas State University – Ormoc Campus (EVSU-OC)**, built with **Python (Flask)**, **Supabase (PostgreSQL)**, **Tailwind CSS**, and **Vanilla JavaScript**.
+A dual-portal campus web application for **Eastern Visayas State University – Ormoc Campus (EVSU-OC)** built with **Python (Flask)**, **Supabase (PostgreSQL + Supabase Auth + Supabase Storage)**, **Tailwind CSS**, and **Vanilla JavaScript**.
 
 ---
 
@@ -8,53 +8,56 @@ A campus-based web application for registering, routing, confirming, and monitor
 
 ```text
 evsu-oc-dtms/
-├── schema.sql                  # Supabase PostgreSQL DDL, FK constraints, indexes, RLS & seed data
-├── requirements.txt            # Flask, supabase, python-dotenv
-├── .env.example                # Environment variable template
-├── .env                        # Local environment configuration
-├── app.py                      # Flask server, REST API routes & Supabase integration
+├── schema.sql                      # Supabase DDL: profiles, documents, attachments, storage bucket, views & seeds
+├── requirements.txt                # Flask, supabase, python-dotenv, Werkzeug
+├── .env.example                    # Environment variable template
+├── .env                            # Local environment configuration (ignored by Git)
+├── app.py                          # Flask server, Auth decorators, Storage uploads, & REST APIs
+├── public/
+│   └── static/images/evsu-logo.png # EVSU seal served via Vercel CDN
 ├── static/
-│   └── images/
-│       └── evsu-logo.png       # Official EVSU 1907 institutional seal
+│   └── images/evsu-logo.png        # EVSU seal served by local Flask
 ├── templates/
-│   └── index.html              # SPA-style dashboard, modals, filters & timeline UI
-└── README.md                   # Setup, Supabase SQL execution & run instructions
+│   ├── login.html                  # Unified Student & Office Staff Login / Sign Up portal
+│   ├── student_dashboard.html      # Student submission, attachment upload & live tracker portal
+│   └── staff_dashboard.html        # Office Staff routing, attachment preview, audit log & directory
+└── README.md                       # Setup, Supabase execution, Vercel deploy & run instructions
 ```
 
 ---
 
-## 1. Initialize the Database in Supabase
+## 1. Initialize / Upgrade the Database & Storage in Supabase
 
-1. Open your [Supabase Dashboard](https://supabase.com/dashboard) and select your project.
-2. Navigate to **SQL Editor** in the left sidebar and click **New query**.
-3. Copy the entire contents of [`schema.sql`](./schema.sql) and click **Run**.
+1. Open your [Supabase Dashboard](https://supabase.com/dashboard) &rarr; **SQL Editor** &rarr; **New query**.
+2. Paste the entire contents of [`schema.sql`](./schema.sql) and click **Run**.
 
-Running `schema.sql` creates:
+This creates/upgrades:
 - **`offices`**: 16 authentic EVSU – Ormoc Campus offices (`OCD`, `REG`, `HRMO`, `ACCT`, `BUDG`, `CASH`, `PROC`, `SASO`, `ITD`, `ENGD`, `BMD`, `TED`, `INDT`, `RDE`, `QAAC`, `EXT`).
-- **`contacts`**: EVSU-OC staff members and external agency contacts (e.g., CHED Regional Office VIII).
-- **`documents`**: Master document registry with `Incoming`, `Outgoing`, and `Internal` directions, five tracked statuses (`Received`, `Pending`, `Forwarded`, `Acknowledged`, `Completed`), explicit foreign-key constraint names for PostgREST joins, and sample EVSU-OC records.
-- **`document_transactions`**: Chronological routing, receiving, and release audit trail linked with `ON DELETE CASCADE`.
-- **Indexes, Triggers & RLS Policies**: Automatic `updated_at` trigger, lookup indexes, and API access policies.
+- **`profiles`**: Linked to `auth.users(id)` storing `role` (`student` or `staff`), Student ID/Program/Year, or Staff Office/Designation.
+- **`documents` & `document_attachments`**: Tracks office correspondence and student submissions (`Returned` status included) alongside uploaded file metadata.
+- **`document_transactions`**: Chronological routing, confirmation, and staff profile audit trail (`handled_by_profile_id`).
+- **`document-attachments` Storage Bucket**: Publicly readable bucket with storage policies for PDFs and images.
+- **Readable Views**: `v_transaction_history`, `v_documents_overview`, and `v_contacts_directory`.
+
+> **Supabase Auth Tip (for instant testing):** Under **Authentication &rarr; Providers &rarr; Email**, disabling **Confirm email** lets newly registered students and staff log in immediately without waiting for email verification.
 
 ---
 
 ## 2. Configure Environment Variables
 
-Copy `.env.example` to `.env` if needed and confirm your Supabase credentials:
+Copy `.env.example` to `.env` if needed:
 
 ```env
 SUPABASE_URL=https://your-project-ref.supabase.co
 SUPABASE_KEY=your-supabase-anon-or-service-role-key
-FLASK_SECRET_KEY=replace-with-a-random-secret-key
+FLASK_SECRET_KEY=replace-with-a-strong-random-secret-key
 FLASK_DEBUG=true
 PORT=5000
 ```
 
-> **Note:** `SUPABASE_URL` should be your base Project URL (`https://<project-ref>.supabase.co` without `/rest/v1/`). If `/rest/v1/` is accidentally included, `app.py` strips it automatically.
-
 ---
 
-## 3. Install Dependencies & Run Locally
+## 3. Run Locally
 
 ```bash
 cd evsu-oc-dtms
@@ -62,37 +65,13 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Open your browser to **http://127.0.0.1:5000**.
+Open **http://127.0.0.1:5000** (redirects to `/login`).
 
 ---
 
-## 4. Deploy Live on Vercel (Free Public URL)
+## 4. Deploy on Vercel
 
-Vercel supports Python Flask (`app.py`) natively:
-
-1. Push this repository to GitHub.
-2. Go to [vercel.com/new](https://vercel.com/new), sign in with GitHub, and **Import** your `evsu-oc-dtms` repository.
-3. Under **Environment Variables**, add:
-   - `SUPABASE_URL` = your base Supabase Project URL (e.g. `https://<project-ref>.supabase.co`)
-   - `SUPABASE_KEY` = your Supabase API key
-   - `FLASK_SECRET_KEY` = a strong random secret string
-4. Click **Deploy** — Vercel serves static assets from `public/` and routes Flask requests through `app.py`.
-
----
-
-## 5. REST API Endpoints
-
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/` | Serves the EVSU-OC DTMS web dashboard |
-| `GET` | `/api/health` | Verifies Supabase connection and schema readiness |
-| `GET` | `/api/dashboard` | Returns KPI status counts, direction totals & office breakdown |
-| `GET` | `/api/offices` | Lists campus offices |
-| `GET` / `POST` | `/api/documents` | Lists/searches/filters documents or registers a new document (with auto initial transaction) |
-| `GET` / `PUT` / `DELETE` | `/api/documents/<id>` | Fetches, updates metadata, or deletes a document |
-| `POST` | `/api/documents/<id>/route` | Records routing/confirmation timestamp, destination office, handler, remarks & status |
-| `GET` | `/api/documents/<id>/transactions` | Fetches chronological per-document routing timeline |
-| `GET` | `/api/transactions` | Lists/filters campus-wide transaction audit log |
-| `DELETE` | `/api/transactions/<id>` | Deletes a single transaction log entry |
-| `GET` / `POST` | `/api/contacts` | Lists/searches directory or adds a staff/external contact |
-| `PUT` / `DELETE` | `/api/contacts/<id>` | Updates or deletes a contact |
+1. Push the repository to GitHub.
+2. Import it at [vercel.com/new](https://vercel.com/new).
+3. Add `SUPABASE_URL`, `SUPABASE_KEY`, and `FLASK_SECRET_KEY` under **Environment Variables**.
+4. Click **Deploy**.

@@ -1,0 +1,1896 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Office Staff Portal | EVSU – Ormoc Campus Document Transaction & Monitoring System</title>
+  <link rel="icon" type="image/png" href="/static/images/evsu-logo.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Newsreader:opsz,wght@6..72,600;6..72,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            evsu: {
+              maroon: "#7B1113",
+              maroonDark: "#560A0C",
+              maroonLight: "#9E1B1E",
+              maroonSoft: "#FDF2F2",
+              gold: "#F3B21B",
+              goldDark: "#B97D04",
+              goldSoft: "#FEF8E6",
+            },
+          },
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', "system-ui", "sans-serif"],
+            serif: ['"Newsreader"', "Georgia", "serif"],
+            mono: ['"JetBrains Mono"', "monospace"],
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    :root {
+      --evsu-maroon: #7b1113;
+      --evsu-maroon-dark: #560a0c;
+      --evsu-gold: #f3b21b;
+      --surface-bg: #f6f4ef;
+    }
+
+    body {
+      background-color: var(--surface-bg);
+      background-image: radial-gradient(rgba(123, 17, 19, 0.035) 1px, transparent 1px);
+      background-size: 22px 22px;
+      color: #1e293b;
+      font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+    }
+
+    .institutional-masthead {
+      background: linear-gradient(135deg, #560a0c 0%, #7b1113 55%, #650d0f 100%);
+      border-bottom: 4px solid var(--evsu-gold);
+    }
+
+    .kpi-card { transition: transform 160ms ease, box-shadow 160ms ease; }
+    .kpi-card:hover { transform: translateY(-2px); box-shadow: 0 10px 22px -10px rgba(86, 10, 12, 0.22); }
+    .kpi-active { box-shadow: 0 0 0 2px var(--evsu-gold), 0 12px 24px -10px rgba(123, 17, 19, 0.28); }
+
+    .modal-backdrop { animation: fadeBackdrop 160ms ease-out; }
+    .modal-panel { animation: slidePanel 180ms cubic-bezier(0.16, 1, 0.3, 1); }
+    @keyframes fadeBackdrop { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes slidePanel {
+      from { opacity: 0; transform: translateY(10px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    @media print {
+      body { background: #ffffff !important; background-image: none !important; }
+      #appShell, #documentModal, #routeModal, #contactModal, #confirmModal, #previewModal, #toastContainer, .no-print {
+        display: none !important;
+      }
+      #timelineModal {
+        position: static !important; inset: auto !important;
+        background: transparent !important; padding: 0 !important;
+        display: block !important; overflow: visible !important;
+      }
+      #timelineModalPanel {
+        box-shadow: none !important; border: 1px solid #cbd5e1 !important;
+        max-width: 100% !important; max-height: none !important; overflow: visible !important;
+      }
+      #timelineScrollArea { max-height: none !important; overflow: visible !important; }
+    }
+  </style>
+</head>
+
+<body class="min-h-screen flex flex-col antialiased">
+  <div id="appShell" class="min-h-screen flex flex-col">
+    <!-- Institutional Masthead -->
+    <header class="institutional-masthead text-white shadow-md">
+      <div class="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div class="flex items-center gap-4">
+            <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-white p-1 shadow-lg ring-2 ring-evsu-gold/90 shrink-0 flex items-center justify-center">
+              <img src="/static/images/evsu-logo.png" alt="EVSU Seal" class="w-full h-full object-contain rounded-full" />
+            </div>
+            <div>
+              <p class="text-[11px] sm:text-xs font-semibold tracking-[0.18em] uppercase text-evsu-gold">
+                Eastern Visayas State University &bull; Ormoc Campus &bull; Office Staff Portal
+              </p>
+              <h1 class="font-serif text-xl sm:text-2xl lg:text-[26px] font-bold tracking-tight text-white leading-snug">
+                Campus Document Transaction &amp; Monitoring System
+              </h1>
+              <div class="flex flex-wrap items-center gap-2 text-xs text-rose-100/90 mt-1">
+                <span class="font-bold text-white">{{ current_user.full_name }}</span>
+                {% if current_user.designation %}
+                <span class="text-rose-100/80">&bull; {{ current_user.designation }}</span>
+                {% endif %}
+                {% if current_user.office_code %}
+                <span class="font-mono px-2 py-0.5 rounded bg-black/25 border border-white/20 text-evsu-gold">
+                  [{{ current_user.office_code }}] {{ current_user.office_name }}
+                </span>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2.5 sm:gap-3">
+            <div class="hidden xl:flex items-center gap-2 bg-black/25 border border-white/15 rounded-lg px-3 py-1.5 text-xs">
+              <span class="text-evsu-gold font-medium">PHT</span>
+              <span id="liveClock" class="font-mono text-white/95">--:--:--</span>
+            </div>
+
+            <button
+              type="button"
+              id="healthStatusBtn"
+              onclick="checkHealth(true)"
+              class="inline-flex items-center gap-2 bg-black/25 hover:bg-black/35 border border-white/15 rounded-lg px-3 py-1.5 text-xs font-medium transition"
+            >
+              <span id="healthDot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+              <span id="healthText">Checking DB...</span>
+            </button>
+
+            <button
+              type="button"
+              onclick="openDocumentModal()"
+              class="inline-flex items-center gap-2 bg-evsu-gold hover:bg-amber-400 text-evsu-maroonDark font-bold text-sm px-4 py-2 rounded-lg shadow-sm transition"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+              </svg>
+              Register Office Document
+            </button>
+
+            <a
+              href="/logout"
+              class="inline-flex items-center gap-1.5 bg-black/25 hover:bg-black/40 border border-white/20 text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition"
+            >
+              Logout
+            </a>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+      <!-- Diagnostic Setup Banner -->
+      <div id="setupBanner" class="hidden rounded-xl border border-amber-300 bg-amber-50 p-4 shadow-sm" role="alert">
+        <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+          <div>
+            <h2 id="setupBannerTitle" class="text-sm font-bold text-amber-950">Supabase Setup Required</h2>
+            <p id="setupBannerMessage" class="text-xs sm:text-sm text-amber-900 mt-1"></p>
+          </div>
+          <button type="button" onclick="bootstrapApp()" class="shrink-0 px-3 py-1.5 rounded-lg bg-amber-900 text-white text-xs font-semibold">
+            Re-check &amp; Reload
+          </button>
+        </div>
+      </div>
+
+      <!-- KPI Summary Cards -->
+      <section aria-label="Document Status Overview">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2">
+            <span class="w-1.5 h-5 rounded-full bg-evsu-maroon"></span>
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-600">
+              Document Queue &amp; Status Snapshot
+            </h2>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+            <button
+              type="button"
+              onclick="quickFilterSource('Student')"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-100/80 hover:bg-amber-200/80 text-amber-950 font-semibold border border-amber-300 transition"
+            >
+              Student Submissions: <strong id="metaStudentCount" class="font-mono">0</strong>
+            </button>
+            <button
+              type="button"
+              onclick="quickFilterStatus('Returned')"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-800 font-semibold border border-rose-200 transition"
+            >
+              Returned: <strong id="kpiReturned" class="font-mono">0</strong>
+            </button>
+            <span class="hidden sm:inline">
+              Total: <strong id="metaTotalDocs" class="font-mono text-slate-900">0</strong>
+            </span>
+            <span class="hidden md:inline">
+              In: <strong id="metaDirIn" class="font-mono text-emerald-700">0</strong> &middot;
+              Out: <strong id="metaDirOut" class="font-mono text-evsu-maroon">0</strong> &middot;
+              Internal: <strong id="metaDirInt" class="font-mono text-slate-800">0</strong>
+            </span>
+            <button type="button" onclick="quickFilterStatus('')" class="text-xs font-semibold text-evsu-maroon hover:underline">
+              Show All
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
+          <button
+            type="button"
+            data-kpi="ACTION_NEEDED"
+            onclick="quickFilterStatus('ACTION_NEEDED')"
+            class="kpi-card text-left rounded-xl bg-gradient-to-br from-evsu-maroon to-evsu-maroonDark text-white p-4 shadow-sm border border-evsu-maroonDark"
+          >
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-evsu-gold">Action Needed</span>
+              <span class="w-2.5 h-2.5 rounded-full bg-evsu-gold animate-pulse"></span>
+            </div>
+            <div id="kpiActionNeeded" class="font-serif text-3xl font-bold mt-2 leading-none">0</div>
+            <p class="text-[11px] text-rose-100/80 mt-2">Received, Pending &amp; Forwarded</p>
+          </button>
+
+          <button type="button" data-kpi="Received" onclick="quickFilterStatus('Received')" class="kpi-card text-left rounded-xl bg-white p-4 shadow-sm border border-slate-200 border-t-4 border-t-sky-500">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Received</span>
+            <div id="kpiReceived" class="font-serif text-3xl font-bold text-slate-900 mt-2 leading-none">0</div>
+            <p class="text-[11px] text-slate-500 mt-2">Logged at receiving desk</p>
+          </button>
+
+          <button type="button" data-kpi="Pending" onclick="quickFilterStatus('Pending')" class="kpi-card text-left rounded-xl bg-white p-4 shadow-sm border border-slate-200 border-t-4 border-t-amber-500">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Pending</span>
+            <div id="kpiPending" class="font-serif text-3xl font-bold text-slate-900 mt-2 leading-none">0</div>
+            <p class="text-[11px] text-slate-500 mt-2">Awaiting review / sign-off</p>
+          </button>
+
+          <button type="button" data-kpi="Forwarded" onclick="quickFilterStatus('Forwarded')" class="kpi-card text-left rounded-xl bg-white p-4 shadow-sm border border-slate-200 border-t-4 border-t-indigo-500">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Forwarded</span>
+            <div id="kpiForwarded" class="font-serif text-3xl font-bold text-slate-900 mt-2 leading-none">0</div>
+            <p class="text-[11px] text-slate-500 mt-2">In transit / endorsed</p>
+          </button>
+
+          <button type="button" data-kpi="Acknowledged" onclick="quickFilterStatus('Acknowledged')" class="kpi-card text-left rounded-xl bg-white p-4 shadow-sm border border-slate-200 border-t-4 border-t-teal-500">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Acknowledged</span>
+            <div id="kpiAcknowledged" class="font-serif text-3xl font-bold text-slate-900 mt-2 leading-none">0</div>
+            <p class="text-[11px] text-slate-500 mt-2">Confirmed by recipient</p>
+          </button>
+
+          <button type="button" data-kpi="Completed" onclick="quickFilterStatus('Completed')" class="kpi-card text-left rounded-xl bg-white p-4 shadow-sm border border-slate-200 border-t-4 border-t-emerald-600">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Completed</span>
+            <div id="kpiCompleted" class="font-serif text-3xl font-bold text-slate-900 mt-2 leading-none">0</div>
+            <p class="text-[11px] text-slate-500 mt-2">Released &amp; archived</p>
+          </button>
+        </div>
+      </section>
+
+      <!-- Main Tabs Card -->
+      <section class="bg-white rounded-2xl shadow-sm border border-[#E5E0D8] overflow-hidden">
+        <div class="border-b border-slate-200 bg-slate-50/75 px-4 sm:px-6 flex flex-wrap items-center justify-between gap-3">
+          <nav class="flex -mb-px space-x-1 sm:space-x-2 overflow-x-auto" aria-label="Primary Tabs">
+            <button type="button" id="tabBtnDocuments" onclick="switchTab('documents')" class="tab-btn whitespace-nowrap py-3.5 px-3 sm:px-4 border-b-2 text-sm font-semibold flex items-center gap-2 transition">
+              Document Monitoring &amp; Routing
+              <span id="badgeDocCount" class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-evsu-maroon/10 text-evsu-maroon">0</span>
+            </button>
+            <button type="button" id="tabBtnTransactions" onclick="switchTab('transactions')" class="tab-btn whitespace-nowrap py-3.5 px-3 sm:px-4 border-b-2 text-sm font-semibold flex items-center gap-2 transition">
+              Transaction History Log
+              <span id="badgeTxCount" class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-700">0</span>
+            </button>
+            <button type="button" id="tabBtnContacts" onclick="switchTab('contacts')" class="tab-btn whitespace-nowrap py-3.5 px-3 sm:px-4 border-b-2 text-sm font-semibold flex items-center gap-2 transition">
+              Senders, Recipients &amp; Staff Directory
+              <span id="badgeContactCount" class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-700">0</span>
+            </button>
+          </nav>
+
+          <!-- Office Scope Quick Switcher -->
+          <div class="py-2 flex items-center gap-2">
+            <div class="inline-flex rounded-lg bg-slate-200/75 p-0.5 border border-slate-300/70">
+              <button
+                type="button"
+                id="scopeAllBtn"
+                onclick="setOfficeScope(false)"
+                class="px-3 py-1 rounded-md text-xs font-bold transition"
+              >
+                All Campus Offices
+              </button>
+              <button
+                type="button"
+                id="scopeMyBtn"
+                onclick="setOfficeScope(true)"
+                class="px-3 py-1 rounded-md text-xs font-bold transition inline-flex items-center gap-1.5"
+              >
+                My Office Only ({{ current_user.office_code or 'Office' }})
+                <span id="badgeMyOfficeActive" class="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-evsu-gold text-evsu-maroonDark">0</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 1: DOCUMENT MONITORING & ROUTING -->
+        <div id="tabPanelDocuments" class="p-4 sm:p-6 space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+            <div class="md:col-span-3">
+              <label for="docSearch" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Search</label>
+              <input
+                id="docSearch"
+                type="text"
+                placeholder="Ref no., subject, student, sender..."
+                oninput="debouncedLoadDocuments()"
+                class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-evsu-maroon/25 focus:border-evsu-maroon"
+              />
+            </div>
+
+            <div class="md:col-span-2">
+              <label for="docFilterSource" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Source</label>
+              <select
+                id="docFilterSource"
+                onchange="loadDocuments()"
+                class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-evsu-maroon/25 focus:border-evsu-maroon"
+              >
+                <option value="">All Sources</option>
+                <option value="Student">Student Submissions</option>
+                <option value="Office">Office Correspondence</option>
+              </select>
+            </div>
+
+            <div class="md:col-span-2">
+              <label for="docFilterStatus" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Status</label>
+              <select
+                id="docFilterStatus"
+                onchange="loadDocuments()"
+                class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-evsu-maroon/25 focus:border-evsu-maroon"
+              >
+                <option value="">All Statuses</option>
+                <option value="ACTION_NEEDED">Action Needed (Active)</option>
+                <option value="Received">Received</option>
+                <option value="Pending">Pending</option>
+                <option value="Forwarded">Forwarded</option>
+                <option value="Acknowledged">Acknowledged</option>
+                <option value="Completed">Completed</option>
+                <option value="Returned">Returned</option>
+              </select>
+            </div>
+
+            <div class="md:col-span-2">
+              <label for="docFilterDirection" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Direction</label>
+              <select
+                id="docFilterDirection"
+                onchange="loadDocuments()"
+                class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-evsu-maroon/25 focus:border-evsu-maroon"
+              >
+                <option value="">All Directions</option>
+                <option value="Incoming">Incoming</option>
+                <option value="Outgoing">Outgoing</option>
+                <option value="Internal">Internal</option>
+              </select>
+            </div>
+
+            <div class="md:col-span-2">
+              <label for="docFilterOffice" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Current Office</label>
+              <select
+                id="docFilterOffice"
+                onchange="onManualOfficeFilterChange()"
+                class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-evsu-maroon/25 focus:border-evsu-maroon"
+              >
+                <option value="">All Offices</option>
+              </select>
+            </div>
+
+            <div class="md:col-span-1 flex items-center gap-1.5">
+              <button type="button" onclick="resetDocumentFilters()" class="w-full px-2.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg">
+                Reset
+              </button>
+            </div>
+          </div>
+
+          <div class="border border-slate-200 rounded-xl overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="min-w-full divide-y divide-slate-200 text-sm">
+                <thead class="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th class="px-4 py-3 text-left">Reference &amp; Source</th>
+                    <th class="px-4 py-3 text-left">Document &amp; Attachments</th>
+                    <th class="px-4 py-3 text-left">Sender / Student &rarr; Recipient</th>
+                    <th class="px-4 py-3 text-left">Current Office &amp; Assignee</th>
+                    <th class="px-4 py-3 text-left">Status</th>
+                    <th class="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="documentsTableBody" class="divide-y divide-slate-100 bg-white">
+                  <tr><td colspan="6" class="px-6 py-12 text-center text-slate-400">Loading document registry...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: CAMPUS-WIDE TRANSACTION HISTORY LOG -->
+        <div id="tabPanelTransactions" class="hidden p-4 sm:p-6 space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+            <div class="md:col-span-5">
+              <label for="txSearch" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Search Audit Trail</label>
+              <input
+                id="txSearch"
+                type="text"
+                placeholder="Reference no., subject, action, remarks, officer..."
+                oninput="debouncedLoadTransactions()"
+                class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div class="md:col-span-3">
+              <label for="txFilterStatus" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Status After</label>
+              <select id="txFilterStatus" onchange="loadTransactions()" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg">
+                <option value="">All Statuses</option>
+                <option value="Received">Received</option>
+                <option value="Pending">Pending</option>
+                <option value="Forwarded">Forwarded</option>
+                <option value="Acknowledged">Acknowledged</option>
+                <option value="Completed">Completed</option>
+                <option value="Returned">Returned</option>
+              </select>
+            </div>
+            <div class="md:col-span-2">
+              <label for="txFilterOffice" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Office Involved</label>
+              <select id="txFilterOffice" onchange="loadTransactions()" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg">
+                <option value="">All Offices</option>
+              </select>
+            </div>
+            <div class="md:col-span-2 flex gap-2">
+              <button type="button" onclick="resetTransactionFilters()" class="flex-1 px-3 py-2 text-xs font-semibold bg-slate-100 border border-slate-300 rounded-lg">Reset</button>
+              <button type="button" onclick="loadTransactions()" class="px-3 py-2 text-xs font-semibold text-evsu-maroon bg-evsu-maroonSoft border border-rose-200 rounded-lg">Refresh</button>
+            </div>
+          </div>
+
+          <div class="border border-slate-200 rounded-xl overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="min-w-full divide-y divide-slate-200 text-sm">
+                <thead class="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th class="px-4 py-3 text-left">Transaction Date</th>
+                    <th class="px-4 py-3 text-left">Document</th>
+                    <th class="px-4 py-3 text-left">Action &amp; Status</th>
+                    <th class="px-4 py-3 text-left">Routing Path</th>
+                    <th class="px-4 py-3 text-left">Handled By</th>
+                    <th class="px-4 py-3 text-left">Remarks</th>
+                    <th class="px-4 py-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="transactionsTableBody" class="divide-y divide-slate-100 bg-white">
+                  <tr><td colspan="7" class="px-6 py-12 text-center text-slate-400">Loading transaction log...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: SENDERS, RECIPIENTS & STAFF DIRECTORY -->
+        <div id="tabPanelContacts" class="hidden p-4 sm:p-6 space-y-4">
+          <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 flex-1">
+              <div>
+                <label for="contactSearch" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Search Directory</label>
+                <input id="contactSearch" type="text" placeholder="Name, designation, email..." oninput="debouncedLoadContacts()" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg" />
+              </div>
+              <div>
+                <label for="contactFilterRole" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Classification</label>
+                <select id="contactFilterRole" onchange="loadContacts()" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg">
+                  <option value="">All Contacts &amp; Staff</option>
+                  <option value="true">EVSU-OC Staff Only</option>
+                  <option value="false">External Senders / Recipients</option>
+                </select>
+              </div>
+              <div>
+                <label for="contactFilterOffice" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Campus Office</label>
+                <select id="contactFilterOffice" onchange="loadContacts()" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg">
+                  <option value="">All Offices</option>
+                </select>
+              </div>
+            </div>
+            <div class="flex gap-2 shrink-0">
+              <button type="button" onclick="resetContactFilters()" class="px-3 py-2 text-xs font-semibold bg-slate-100 border border-slate-300 rounded-lg">Reset</button>
+              <button type="button" onclick="openContactModal()" class="px-4 py-2 text-sm font-semibold text-white bg-evsu-maroon hover:bg-evsu-maroonDark rounded-lg">+ Add Contact / Staff</button>
+            </div>
+          </div>
+
+          <div class="border border-slate-200 rounded-xl overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="min-w-full divide-y divide-slate-200 text-sm">
+                <thead class="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th class="px-4 py-3 text-left">Full Name &amp; Role</th>
+                    <th class="px-4 py-3 text-left">Designation</th>
+                    <th class="px-4 py-3 text-left">Office / External Organization</th>
+                    <th class="px-4 py-3 text-left">Contact Details</th>
+                    <th class="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="contactsTableBody" class="divide-y divide-slate-100 bg-white">
+                  <tr><td colspan="5" class="px-6 py-12 text-center text-slate-400">Loading directory...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL 1: REGISTER / EDIT OFFICE DOCUMENT (WITH OPTIONAL ATTACHMENTS) -->
+  <div id="documentModal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4 modal-backdrop" onclick="if (event.target === this) closeModal('documentModal')">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden modal-panel">
+      <div class="bg-evsu-maroon text-white px-6 py-4 flex items-center justify-between border-b-2 border-evsu-gold">
+        <div>
+          <p class="text-[11px] uppercase tracking-wider font-semibold text-evsu-gold">EVSU-OC Document Registry</p>
+          <h3 id="docModalTitle" class="text-lg font-bold">Register New Office Document</h3>
+        </div>
+        <button type="button" onclick="closeModal('documentModal')" class="text-rose-100 hover:text-white">&times;</button>
+      </div>
+
+      <form id="documentForm" onsubmit="submitDocumentForm(event)" class="overflow-y-auto p-6 space-y-4">
+        <input type="hidden" id="docIdInput" />
+
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-4">
+          <div class="sm:col-span-5">
+            <label for="docRefInput" class="block text-xs font-semibold text-slate-700 mb-1">Reference No.</label>
+            <div class="flex gap-1.5">
+              <input id="docRefInput" type="text" placeholder="EVSU-OC-YYYY-MMDD-HHMMSS" class="w-full px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-300 rounded-lg" />
+              <button type="button" onclick="fillGeneratedRefNo()" class="px-2.5 py-2 text-xs font-semibold bg-slate-100 border border-slate-300 rounded-lg">Auto</button>
+            </div>
+          </div>
+          <div class="sm:col-span-3">
+            <label for="docDirectionInput" class="block text-xs font-semibold text-slate-700 mb-1">Direction *</label>
+            <select id="docDirectionInput" required class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg">
+              <option value="Incoming">Incoming</option>
+              <option value="Outgoing">Outgoing</option>
+              <option value="Internal">Internal</option>
+            </select>
+          </div>
+          <div class="sm:col-span-4">
+            <label for="docTypeInput" class="block text-xs font-semibold text-slate-700 mb-1">Document Type *</label>
+            <select id="docTypeInput" required class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg">
+              <option value="Memorandum">Memorandum</option>
+              <option value="Office Order">Office Order</option>
+              <option value="Letter">Letter</option>
+              <option value="Indorsement">Indorsement</option>
+              <option value="Purchase Request">Purchase Request</option>
+              <option value="Voucher/Payroll">Voucher/Payroll</option>
+              <option value="Report">Report</option>
+              <option value="Request Letter">Request Letter</option>
+              <option value="Clearance Form">Clearance Form</option>
+              <option value="Excuse Letter">Excuse Letter</option>
+              <option value="Scholarship Document">Scholarship Document</option>
+              <option value="Enrollment / Academic Form">Enrollment / Academic Form</option>
+              <option value="Application">Application</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label for="docSubjectInput" class="block text-xs font-semibold text-slate-700 mb-1">Document Subject / Title *</label>
+          <input id="docSubjectInput" type="text" required maxlength="255" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg" />
+        </div>
+
+        <div>
+          <label for="docDescriptionInput" class="block text-xs font-semibold text-slate-700 mb-1">Description / Particulars</label>
+          <textarea id="docDescriptionInput" rows="2" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"></textarea>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="docSenderInput" class="block text-xs font-semibold text-slate-700 mb-1">Sender (Directory Contact)</label>
+            <select id="docSenderInput" onchange="suggestOfficeFromContact('docSenderInput', 'docOriginOfficeInput')" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"></select>
+          </div>
+          <div>
+            <label for="docRecipientInput" class="block text-xs font-semibold text-slate-700 mb-1">Recipient (Directory Contact)</label>
+            <select id="docRecipientInput" onchange="suggestOfficeFromContact('docRecipientInput', 'docCurrentOfficeInput')" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"></select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="docOriginOfficeInput" class="block text-xs font-semibold text-slate-700 mb-1">Originating Office</label>
+            <select id="docOriginOfficeInput" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"></select>
+          </div>
+          <div>
+            <label for="docCurrentOfficeInput" class="block text-xs font-semibold text-slate-700 mb-1">Current / Receiving Office</label>
+            <select id="docCurrentOfficeInput" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"></select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label for="docAssignedInput" class="block text-xs font-semibold text-slate-700 mb-1">Assigned Personnel</label>
+            <select id="docAssignedInput" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"></select>
+          </div>
+          <div>
+            <label for="docStatusInput" class="block text-xs font-semibold text-slate-700 mb-1">Status *</label>
+            <select id="docStatusInput" required class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg">
+              <option value="Received">Received</option>
+              <option value="Pending">Pending</option>
+              <option value="Forwarded">Forwarded</option>
+              <option value="Acknowledged">Acknowledged</option>
+              <option value="Completed">Completed</option>
+              <option value="Returned">Returned</option>
+            </select>
+          </div>
+          <div>
+            <label for="docDateInput" class="block text-xs font-semibold text-slate-700 mb-1">Date Received / Sent *</label>
+            <input id="docDateInput" type="datetime-local" required class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg" />
+          </div>
+        </div>
+
+        <div id="docInitialTxSection" class="pt-3 border-t border-slate-200 space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="docInitialHandlerInput" class="block text-xs font-semibold text-slate-700 mb-1">Directory Handler (optional)</label>
+              <select id="docInitialHandlerInput" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"></select>
+            </div>
+            <div>
+              <label for="docInitialRemarksInput" class="block text-xs font-semibold text-slate-700 mb-1">Initial Registration Remarks</label>
+              <input id="docInitialRemarksInput" type="text" placeholder="Optional initial notes..." class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg" />
+            </div>
+          </div>
+
+          <div>
+            <label for="docAttachmentsInput" class="block text-xs font-semibold text-slate-700 mb-1">Attach Scanned PDF / Images (optional, max 10 MB each)</label>
+            <input id="docAttachmentsInput" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx" class="w-full text-xs border border-slate-300 rounded-lg p-2 bg-slate-50" />
+          </div>
+        </div>
+
+        <div class="pt-4 border-t border-slate-200 flex justify-end gap-2.5">
+          <button type="button" onclick="closeModal('documentModal')" class="px-4 py-2 text-sm font-semibold bg-slate-100 rounded-lg">Cancel</button>
+          <button id="docSubmitBtn" type="submit" class="px-5 py-2 text-sm font-bold text-white bg-evsu-maroon hover:bg-evsu-maroonDark rounded-lg">Save Document</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 2: ROUTE / CONFIRM STATUS WORKFLOW -->
+  <div id="routeModal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4 modal-backdrop" onclick="if (event.target === this) closeModal('routeModal')">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden modal-panel">
+      <div class="bg-evsu-maroon text-white px-6 py-4 flex items-center justify-between border-b-2 border-evsu-gold">
+        <div>
+          <p class="text-[11px] uppercase tracking-wider font-semibold text-evsu-gold">Receiving, Routing &amp; Release Confirmation</p>
+          <h3 class="text-lg font-bold">Route / Confirm Document Status</h3>
+        </div>
+        <button type="button" onclick="closeModal('routeModal')" class="text-rose-100 hover:text-white">&times;</button>
+      </div>
+
+      <form id="routeForm" onsubmit="submitRouteForm(event)" class="overflow-y-auto p-6 space-y-4">
+        <input type="hidden" id="routeDocIdInput" />
+
+        <div class="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span id="routeDocRef" class="font-mono text-xs font-bold text-evsu-maroon"></span>
+            <span id="routeDocCurrentStatus"></span>
+          </div>
+          <p id="routeDocSubject" class="text-sm font-bold text-slate-900"></p>
+          <p id="routeDocCurrentOffice" class="text-xs text-slate-600"></p>
+          <p class="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1 inline-block">
+            Logged-in Confirming Staff: <strong>{{ current_user.full_name }}</strong>{% if current_user.office_code %} ({{ current_user.office_code }}){% endif %}
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="routeStatusInput" class="block text-xs font-semibold text-slate-700 mb-1">New Status *</label>
+            <select id="routeStatusInput" required onchange="onRouteStatusChange()" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg">
+              <option value="Received">Received</option>
+              <option value="Pending">Pending</option>
+              <option value="Forwarded">Forwarded</option>
+              <option value="Acknowledged">Acknowledged</option>
+              <option value="Completed">Completed</option>
+              <option value="Returned">Returned (Needs Student Revision)</option>
+            </select>
+          </div>
+          <div>
+            <label for="routeActionInput" class="block text-xs font-semibold text-slate-700 mb-1">Transaction Action Label *</label>
+            <input id="routeActionInput" type="text" required oninput="routeActionUserEdited = true" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="routeFromOfficeInput" class="block text-xs font-semibold text-slate-700 mb-1">From / Releasing Office</label>
+            <select id="routeFromOfficeInput" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"></select>
+          </div>
+          <div>
+            <label for="routeToOfficeInput" class="block text-xs font-semibold text-slate-700 mb-1">Destination / Receiving Office</label>
+            <select id="routeToOfficeInput" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"></select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="routeAssignedInput" class="block text-xs font-semibold text-slate-700 mb-1">Assign Document Personnel</label>
+            <select id="routeAssignedInput" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"></select>
+          </div>
+          <div>
+            <label for="routeHandledByInput" class="block text-xs font-semibold text-slate-700 mb-1">Directory Contact Reference (optional)</label>
+            <select id="routeHandledByInput" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"></select>
+          </div>
+        </div>
+
+        <div>
+          <label for="routeDateInput" class="block text-xs font-semibold text-slate-700 mb-1">Receive / Release Timestamp *</label>
+          <div class="flex gap-2">
+            <input id="routeDateInput" type="datetime-local" required class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg" />
+            <button type="button" onclick="document.getElementById('routeDateInput').value = toLocalDateTimeInput(new Date())" class="px-3 py-2 text-xs font-semibold bg-slate-100 border border-slate-300 rounded-lg">Set Now</button>
+          </div>
+        </div>
+
+        <div>
+          <label for="routeRemarksInput" class="block text-xs font-semibold text-slate-700 mb-1">Routing Remarks / Instructions for Student or Next Office</label>
+          <textarea id="routeRemarksInput" rows="3" placeholder="Enter approval notes, forwarding instructions, or missing requirements if returning..." class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"></textarea>
+        </div>
+
+        <div class="pt-4 border-t border-slate-200 flex justify-end gap-2.5">
+          <button type="button" onclick="closeModal('routeModal')" class="px-4 py-2 text-sm font-semibold bg-slate-100 rounded-lg">Cancel</button>
+          <button id="routeSubmitBtn" type="submit" class="px-5 py-2 text-sm font-bold text-white bg-evsu-maroon hover:bg-evsu-maroonDark rounded-lg">Confirm &amp; Log Transaction</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 3: TIMELINE & PRINTABLE SLIP -->
+  <div id="timelineModal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4 modal-backdrop" onclick="if (event.target === this) closeModal('timelineModal')">
+    <div id="timelineModalPanel" class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden modal-panel">
+      <div class="bg-evsu-maroon text-white px-6 py-4 flex items-center justify-between border-b-2 border-evsu-gold">
+        <div class="flex items-center gap-3">
+          <img src="/static/images/evsu-logo.png" alt="EVSU Seal" class="w-9 h-9 rounded-full bg-white p-0.5 object-contain" />
+          <div>
+            <p class="text-[11px] uppercase tracking-wider font-semibold text-evsu-gold">EVSU &ndash; Ormoc Campus &bull; Official Routing Slip</p>
+            <h3 class="text-lg font-bold">Document Transaction Timeline</h3>
+          </div>
+        </div>
+        <button type="button" onclick="closeModal('timelineModal')" class="no-print text-rose-100 hover:text-white">&times;</button>
+      </div>
+
+      <div id="timelineScrollArea" class="overflow-y-auto p-6 space-y-6">
+        <div id="timelineDocHeader" class="rounded-xl bg-slate-50 border border-slate-200 p-4"></div>
+        <div>
+          <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-4">Chronological Chain of Custody</h4>
+          <div id="timelineContainer" class="space-y-4"></div>
+        </div>
+      </div>
+
+      <div class="no-print px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <button type="button" onclick="window.print()" class="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg">Print Routing Slip</button>
+        <div class="flex gap-2">
+          <button type="button" id="timelineRouteBtn" class="px-4 py-2 text-xs font-bold text-white bg-evsu-maroon rounded-lg">Route / Update Status</button>
+          <button type="button" onclick="closeModal('timelineModal')" class="px-4 py-2 text-xs font-semibold bg-slate-200 rounded-lg">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 4: ATTACHMENT PREVIEW (INLINE IMAGE / PDF / DOWNLOAD) -->
+  <div id="previewModal" class="hidden fixed inset-0 z-[55] bg-slate-950/75 backdrop-blur-[2px] flex items-center justify-center p-4 modal-backdrop" onclick="if (event.target === this) closeModal('previewModal')">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden modal-panel">
+      <div class="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between">
+        <div class="min-w-0">
+          <p class="text-[10px] uppercase tracking-wider text-evsu-gold font-semibold">Attachment Review</p>
+          <h3 id="previewFileName" class="text-sm font-bold truncate"></h3>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <a id="previewDownloadLink" href="#" target="_blank" rel="noopener noreferrer" download class="px-3 py-1.5 text-xs font-bold bg-evsu-gold text-evsu-maroonDark rounded-lg hover:bg-amber-400">Open / Download</a>
+          <button type="button" onclick="closeModal('previewModal')" class="text-slate-300 hover:text-white px-2 text-lg">&times;</button>
+        </div>
+      </div>
+      <div id="previewContent" class="p-4 bg-slate-100 flex-1 overflow-auto flex items-center justify-center min-h-[340px]"></div>
+    </div>
+  </div>
+
+  <!-- MODAL 5: ADD / EDIT CONTACT -->
+  <div id="contactModal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4 modal-backdrop" onclick="if (event.target === this) closeModal('contactModal')">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden modal-panel">
+      <div class="bg-evsu-maroon text-white px-6 py-4 flex items-center justify-between border-b-2 border-evsu-gold">
+        <div>
+          <p class="text-[11px] uppercase tracking-wider font-semibold text-evsu-gold">EVSU-OC Directory</p>
+          <h3 id="contactModalTitle" class="text-lg font-bold">Add Contact / Campus Personnel</h3>
+        </div>
+        <button type="button" onclick="closeModal('contactModal')" class="text-rose-100 hover:text-white">&times;</button>
+      </div>
+
+      <form id="contactForm" onsubmit="submitContactForm(event)" class="overflow-y-auto p-6 space-y-4">
+        <input type="hidden" id="contactIdInput" />
+        <div class="grid grid-cols-2 gap-2.5 p-1 bg-slate-100 rounded-xl">
+          <label class="cursor-pointer">
+            <input type="radio" name="contactRoleType" value="true" checked onchange="onContactRoleToggle()" class="peer sr-only" />
+            <div class="text-center py-2 px-3 rounded-lg text-xs font-bold text-slate-600 peer-checked:bg-white peer-checked:text-evsu-maroon peer-checked:shadow-sm">EVSU-OC Staff / Personnel</div>
+          </label>
+          <label class="cursor-pointer">
+            <input type="radio" name="contactRoleType" value="false" onchange="onContactRoleToggle()" class="peer sr-only" />
+            <div class="text-center py-2 px-3 rounded-lg text-xs font-bold text-slate-600 peer-checked:bg-white peer-checked:text-slate-900 peer-checked:shadow-sm">External Sender / Agency</div>
+          </label>
+        </div>
+
+        <div>
+          <label for="contactNameInput" class="block text-xs font-semibold text-slate-700 mb-1">Full Name *</label>
+          <input id="contactNameInput" type="text" required class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="contactDesignationInput" class="block text-xs font-semibold text-slate-700 mb-1">Designation</label>
+            <input id="contactDesignationInput" type="text" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg" />
+          </div>
+          <div>
+            <label for="contactOfficeInput" class="block text-xs font-semibold text-slate-700 mb-1">Campus Office</label>
+            <select id="contactOfficeInput" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"></select>
+          </div>
+        </div>
+
+        <div id="contactExtOrgWrap">
+          <label for="contactExtOrgInput" class="block text-xs font-semibold text-slate-700 mb-1">External Organization</label>
+          <input id="contactExtOrgInput" type="text" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="contactEmailInput" class="block text-xs font-semibold text-slate-700 mb-1">Email</label>
+            <input id="contactEmailInput" type="email" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg" />
+          </div>
+          <div>
+            <label for="contactPhoneInput" class="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
+            <input id="contactPhoneInput" type="text" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg" />
+          </div>
+        </div>
+
+        <div class="pt-4 border-t border-slate-200 flex justify-end gap-2.5">
+          <button type="button" onclick="closeModal('contactModal')" class="px-4 py-2 text-sm font-semibold bg-slate-100 rounded-lg">Cancel</button>
+          <button id="contactSubmitBtn" type="submit" class="px-5 py-2 text-sm font-bold text-white bg-evsu-maroon rounded-lg">Save Contact</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 6: DELETE CONFIRMATION -->
+  <div id="confirmModal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4 modal-backdrop" onclick="if (event.target === this) closeModal('confirmModal')">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden modal-panel">
+      <div class="p-6 space-y-2">
+        <h3 id="confirmTitle" class="text-lg font-bold text-slate-900">Confirm Deletion</h3>
+        <p id="confirmMessage" class="text-sm text-slate-600 leading-relaxed"></p>
+      </div>
+      <div class="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end gap-2.5">
+        <button type="button" onclick="closeModal('confirmModal')" class="px-4 py-2 text-sm font-semibold bg-white border border-slate-300 rounded-lg">Cancel</button>
+        <button id="confirmExecuteBtn" type="button" onclick="executePendingConfirm()" class="px-4 py-2 text-sm font-bold text-white bg-rose-700 hover:bg-rose-800 rounded-lg">Delete Permanently</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <script>
+    const CURRENT_STAFF = {{ current_user | tojson }};
+
+    const state = {
+      activeTab: "documents",
+      myOfficeOnly: false,
+      offices: [],
+      contacts: [],
+      documents: [],
+      transactions: [],
+      pendingConfirmAction: null,
+      timers: {},
+    };
+
+    const STATUS_BADGE_MAP = {
+      Received: "bg-sky-50 text-sky-800 border-sky-200",
+      Pending: "bg-amber-50 text-amber-900 border-amber-300",
+      Forwarded: "bg-indigo-50 text-indigo-800 border-indigo-200",
+      Acknowledged: "bg-teal-50 text-teal-800 border-teal-200",
+      Completed: "bg-emerald-50 text-emerald-800 border-emerald-200",
+      Returned: "bg-rose-50 text-rose-800 border-rose-300",
+    };
+
+    const DIRECTION_BADGE_MAP = {
+      Incoming: "bg-emerald-50 text-emerald-800 border-emerald-200",
+      Outgoing: "bg-rose-50 text-evsu-maroon border-rose-200",
+      Internal: "bg-slate-100 text-slate-700 border-slate-300",
+    };
+
+    const DEFAULT_ACTION_BY_STATUS = {
+      Received: "Received at Office",
+      Pending: "Marked Pending for Review",
+      Forwarded: "Forwarded to Office",
+      Acknowledged: "Acknowledged Receipt",
+      Completed: "Completed & Released",
+      Returned: "Returned to Student for Revision",
+    };
+
+    function escHtml(value) {
+      if (value === null || value === undefined) return "";
+      return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+
+    function formatDateTime(iso) {
+      if (!iso) return "—";
+      const dt = new Date(iso);
+      if (Number.isNaN(dt.getTime())) return escHtml(iso);
+      return dt.toLocaleString("en-PH", {
+        timeZone: "Asia/Manila",
+        year: "numeric", month: "short", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: true,
+      });
+    }
+
+    function toLocalDateTimeInput(dateObjOrIso) {
+      const dt = dateObjOrIso ? new Date(dateObjOrIso) : new Date();
+      if (Number.isNaN(dt.getTime())) return "";
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Manila",
+        year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: false,
+      }).formatToParts(dt);
+      const get = (t) => (parts.find((p) => p.type === t) || {}).value || "00";
+      const hour = get("hour") === "24" ? "00" : get("hour");
+      return `${get("year")}-${get("month")}-${get("day")}T${hour}:${get("minute")}`;
+    }
+
+    function localInputToManilaIso(localVal) {
+      return localVal ? `${localVal}:00+08:00` : null;
+    }
+
+    function generateReferencePreview() {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Manila",
+        year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+      }).formatToParts(new Date());
+      const get = (t) => (parts.find((p) => p.type === t) || {}).value || "00";
+      const hour = get("hour") === "24" ? "00" : get("hour");
+      return `EVSU-OC-${get("year")}-${get("month")}${get("day")}-${hour}${get("minute")}${get("second")}`;
+    }
+
+    function statusPillHtml(status) {
+      const cls = STATUS_BADGE_MAP[status] || "bg-slate-100 text-slate-700 border-slate-200";
+      return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${cls}">${escHtml(status || "Unknown")}</span>`;
+    }
+
+    function directionPillHtml(direction) {
+      const cls = DIRECTION_BADGE_MAP[direction] || "bg-slate-100 text-slate-700 border-slate-200";
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${cls}">${escHtml(direction)}</span>`;
+    }
+
+    function officeBadgeHtml(office) {
+      if (!office) return `<span class="text-xs text-slate-400 italic">Unassigned</span>`;
+      return `
+        <span class="inline-flex items-center gap-1.5 text-xs">
+          <span class="font-mono font-bold px-1.5 py-0.5 rounded bg-evsu-maroon/10 text-evsu-maroon border border-evsu-maroon/15">${escHtml(office.code)}</span>
+          <span class="text-slate-700 font-medium truncate max-w-[170px]">${escHtml(office.name)}</span>
+        </span>
+      `;
+    }
+
+    function renderAttachmentChips(attachments) {
+      if (!attachments || !attachments.length) return "";
+      return `<div class="flex flex-wrap gap-1 mt-1.5">` +
+        attachments.map((a) => {
+          const isImg = (a.mime_type || "").startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(a.file_name || "");
+          const tag = isImg ? "IMG" : ((a.file_name || "").toLowerCase().endsWith(".pdf") ? "PDF" : "FILE");
+          return `
+            <button
+              type="button"
+              onclick="openAttachmentPreview('${escHtml(a.public_url)}', '${escHtml(a.file_name)}', '${escHtml(a.mime_type || "")}')"
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 hover:bg-evsu-goldSoft text-slate-700 hover:text-evsu-maroon border border-slate-200 max-w-[190px]"
+              title="Preview ${escHtml(a.file_name)}"
+            >
+              <span class="font-mono text-[9px] font-bold px-1 rounded bg-evsu-maroon/10 text-evsu-maroon">${tag}</span>
+              <span class="truncate">${escHtml(a.file_name)}</span>
+            </button>
+          `;
+        }).join("") +
+      `</div>`;
+    }
+
+    function showToast(message, type = "success") {
+      const container = document.getElementById("toastContainer");
+      const palette = type === "error" ? "bg-rose-900 border-rose-700" : "bg-emerald-900 border-emerald-700";
+      const toast = document.createElement("div");
+      toast.className = `pointer-events-auto rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium text-white shadow-lg flex items-center justify-between gap-2 ${palette}`;
+      toast.innerHTML = `<span>${escHtml(message)}</span><button type="button" onclick="this.parentElement.remove()" class="text-white/75 hover:text-white">&times;</button>`;
+      container.appendChild(toast);
+      setTimeout(() => { if (toast.parentElement) toast.remove(); }, 4500);
+    }
+
+    async function apiRequest(url, options = {}) {
+      const headers = options.body instanceof FormData ? {} : { "Content-Type": "application/json", ...(options.headers || {}) };
+      const resp = await fetch(url, { ...options, headers });
+      if (resp.status === 401) {
+        window.location.href = "/login";
+        throw new Error("Session expired. Redirecting to login...");
+      }
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        const err = new Error(data.error || `Request failed (${resp.status})`);
+        err.code = data.code || "API_ERROR";
+        throw err;
+      }
+      return data;
+    }
+
+    function updateClock() {
+      const el = document.getElementById("liveClock");
+      if (el) {
+        el.textContent = new Date().toLocaleTimeString("en-PH", {
+          timeZone: "Asia/Manila", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true,
+        });
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // HEALTH & BOOTSTRAP
+    // -------------------------------------------------------------------------
+    async function checkHealth(notifyOnSuccess = false) {
+      const dot = document.getElementById("healthDot");
+      const text = document.getElementById("healthText");
+      const banner = document.getElementById("setupBanner");
+      try {
+        const data = await apiRequest("/api/health");
+        if (data.ok) {
+          dot.className = "w-2.5 h-2.5 rounded-full bg-emerald-400";
+          text.textContent = "Supabase Connected";
+          banner.classList.add("hidden");
+          if (notifyOnSuccess) showToast("Supabase Auth, Storage, and PostgreSQL verified.");
+          return true;
+        }
+        dot.className = "w-2.5 h-2.5 rounded-full bg-amber-400";
+        text.textContent = "Schema Required";
+        document.getElementById("setupBannerTitle").textContent = "Database Schema Upgrade Required";
+        document.getElementById("setupBannerMessage").textContent = data.error || "Please run schema.sql in Supabase SQL Editor.";
+        banner.classList.remove("hidden");
+        return false;
+      } catch (err) {
+        dot.className = "w-2.5 h-2.5 rounded-full bg-rose-400";
+        text.textContent = "Server Error";
+        return false;
+      }
+    }
+
+    async function bootstrapApp() {
+      updateScopeButtons();
+      const healthy = await checkHealth(false);
+      if (!healthy) return;
+      await refreshAllData();
+    }
+
+    async function refreshAllData() {
+      await Promise.all([loadOffices(), loadContacts(), loadDashboard()]);
+      await Promise.all([loadDocuments(), loadTransactions()]);
+    }
+
+    // -------------------------------------------------------------------------
+    // DATA LOADERS
+    // -------------------------------------------------------------------------
+    async function loadOffices() {
+      const data = await apiRequest("/api/offices");
+      state.offices = data.offices || [];
+      populateOfficeDropdowns();
+    }
+
+    async function loadDashboard() {
+      const params = new URLSearchParams();
+      if (state.myOfficeOnly && CURRENT_STAFF.office_id) params.set("my_office", "true");
+      const qs = params.toString();
+      const data = await apiRequest(`/api/dashboard${qs ? "?" + qs : ""}`);
+      const sc = data.status_counts || {};
+      const dc = data.direction_counts || {};
+
+      document.getElementById("kpiActionNeeded").textContent = data.action_needed ?? 0;
+      document.getElementById("kpiReceived").textContent = sc.Received ?? 0;
+      document.getElementById("kpiPending").textContent = sc.Pending ?? 0;
+      document.getElementById("kpiForwarded").textContent = sc.Forwarded ?? 0;
+      document.getElementById("kpiAcknowledged").textContent = sc.Acknowledged ?? 0;
+      document.getElementById("kpiCompleted").textContent = sc.Completed ?? 0;
+      document.getElementById("kpiReturned").textContent = sc.Returned ?? 0;
+
+      document.getElementById("metaStudentCount").textContent = data.student_submissions_count ?? 0;
+      document.getElementById("metaTotalDocs").textContent = data.total_documents ?? 0;
+      document.getElementById("metaDirIn").textContent = dc.Incoming ?? 0;
+      document.getElementById("metaDirOut").textContent = dc.Outgoing ?? 0;
+      document.getElementById("metaDirInt").textContent = dc.Internal ?? 0;
+      document.getElementById("badgeTxCount").textContent = data.total_transactions ?? 0;
+      document.getElementById("badgeMyOfficeActive").textContent = data.my_office_action_needed ?? 0;
+    }
+
+    async function loadContacts() {
+      const search = document.getElementById("contactSearch").value.trim();
+      const role = document.getElementById("contactFilterRole").value;
+      const officeId = document.getElementById("contactFilterOffice").value;
+      const params = new URLSearchParams();
+      if (search) params.set("search", search);
+      if (role !== "") params.set("is_staff", role);
+      if (officeId) params.set("office_id", officeId);
+
+      const qs = params.toString();
+      const data = await apiRequest(`/api/contacts${qs ? "?" + qs : ""}`);
+      const filtered = data.contacts || [];
+      renderContactsTable(filtered);
+
+      if (!qs) {
+        state.contacts = filtered;
+        document.getElementById("badgeContactCount").textContent = filtered.length;
+        populateContactDropdowns();
+      } else {
+        const allData = await apiRequest("/api/contacts");
+        state.contacts = allData.contacts || [];
+        document.getElementById("badgeContactCount").textContent = state.contacts.length;
+        populateContactDropdowns();
+      }
+    }
+
+    async function loadDocuments() {
+      const search = document.getElementById("docSearch").value.trim();
+      const source = document.getElementById("docFilterSource").value;
+      const status = document.getElementById("docFilterStatus").value;
+      const direction = document.getElementById("docFilterDirection").value;
+      const officeId = document.getElementById("docFilterOffice").value;
+
+      const params = new URLSearchParams();
+      if (search) params.set("search", search);
+      if (source) params.set("submission_source", source);
+      if (status) params.set("status", status);
+      if (direction) params.set("direction", direction);
+      if (state.myOfficeOnly && CURRENT_STAFF.office_id) {
+        params.set("my_office", "true");
+      } else if (officeId) {
+        params.set("office_id", officeId);
+      }
+
+      updateActiveKpiHighlight(status);
+
+      const qs = params.toString();
+      const data = await apiRequest(`/api/documents${qs ? "?" + qs : ""}`);
+      state.documents = data.documents || [];
+      document.getElementById("badgeDocCount").textContent = state.documents.length;
+      renderDocumentsTable(state.documents);
+    }
+
+    async function loadTransactions() {
+      const search = document.getElementById("txSearch").value.trim();
+      const statusAfter = document.getElementById("txFilterStatus").value;
+      const officeId = document.getElementById("txFilterOffice").value;
+
+      const params = new URLSearchParams();
+      if (search) params.set("search", search);
+      if (statusAfter) params.set("status_after", statusAfter);
+      if (officeId) params.set("office_id", officeId);
+
+      const qs = params.toString();
+      const data = await apiRequest(`/api/transactions${qs ? "?" + qs : ""}`);
+      state.transactions = data.transactions || [];
+      renderTransactionsTable(state.transactions);
+    }
+
+    function debouncedLoadDocuments() { clearTimeout(state.timers.docs); state.timers.docs = setTimeout(loadDocuments, 220); }
+    function debouncedLoadTransactions() { clearTimeout(state.timers.tx); state.timers.tx = setTimeout(loadTransactions, 220); }
+    function debouncedLoadContacts() { clearTimeout(state.timers.contacts); state.timers.contacts = setTimeout(loadContacts, 220); }
+
+    // -------------------------------------------------------------------------
+    // SCOPE, TABS & DROPDOWNS
+    // -------------------------------------------------------------------------
+    function updateScopeButtons() {
+      const allBtn = document.getElementById("scopeAllBtn");
+      const myBtn = document.getElementById("scopeMyBtn");
+      if (!CURRENT_STAFF.office_id) {
+        myBtn.classList.add("hidden");
+      }
+      if (state.myOfficeOnly) {
+        myBtn.className = "px-3 py-1 rounded-md text-xs font-bold bg-evsu-maroon text-white shadow-sm transition inline-flex items-center gap-1.5";
+        allBtn.className = "px-3 py-1 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900 transition";
+      } else {
+        allBtn.className = "px-3 py-1 rounded-md text-xs font-bold bg-white text-evsu-maroon shadow-sm transition";
+        myBtn.className = "px-3 py-1 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900 transition inline-flex items-center gap-1.5";
+      }
+    }
+
+    function setOfficeScope(myOffice) {
+      state.myOfficeOnly = Boolean(myOffice);
+      if (state.myOfficeOnly && CURRENT_STAFF.office_id) {
+        document.getElementById("docFilterOffice").value = CURRENT_STAFF.office_id;
+      } else {
+        document.getElementById("docFilterOffice").value = "";
+      }
+      updateScopeButtons();
+      loadDashboard();
+      loadDocuments();
+    }
+
+    function onManualOfficeFilterChange() {
+      state.myOfficeOnly = false;
+      updateScopeButtons();
+      loadDocuments();
+    }
+
+    function populateOfficeDropdowns() {
+      const filterIds = ["docFilterOffice", "txFilterOffice", "contactFilterOffice"];
+      const formIds = ["docOriginOfficeInput", "docCurrentOfficeInput", "routeFromOfficeInput", "routeToOfficeInput", "contactOfficeInput"];
+      filterIds.forEach((id) => {
+        const el = document.getElementById(id);
+        const prev = el.value;
+        el.innerHTML = `<option value="">All Offices</option>` + state.offices.map((o) => `<option value="${escHtml(o.id)}">[${escHtml(o.code)}] ${escHtml(o.name)}</option>`).join("");
+        el.value = prev;
+      });
+      formIds.forEach((id) => {
+        const el = document.getElementById(id);
+        const prev = el.value;
+        el.innerHTML = `<option value="">-- Select Office --</option>` + state.offices.map((o) => `<option value="${escHtml(o.id)}">[${escHtml(o.code)}] ${escHtml(o.name)}</option>`).join("");
+        el.value = prev;
+      });
+    }
+
+    function formatContactOptionLabel(c) {
+      const tag = c.is_staff ? (c.office?.code || "Staff") : (c.external_organization || "External");
+      return `${c.full_name} (${tag}${c.designation ? ` - ${c.designation}` : ""})`;
+    }
+
+    function populateContactDropdowns() {
+      const allIds = ["docSenderInput", "docRecipientInput"];
+      const staffIds = ["docAssignedInput", "docInitialHandlerInput", "routeHandledByInput", "routeAssignedInput"];
+      const staff = state.contacts.filter((c) => c.is_staff);
+      const ext = state.contacts.filter((c) => !c.is_staff);
+
+      allIds.forEach((id) => {
+        const el = document.getElementById(id);
+        const prev = el.value;
+        let html = `<option value="">-- Select Contact --</option>`;
+        if (staff.length) html += `<optgroup label="EVSU-OC Staff">` + staff.map((c) => `<option value="${escHtml(c.id)}">${escHtml(formatContactOptionLabel(c))}</option>`).join("") + `</optgroup>`;
+        if (ext.length) html += `<optgroup label="External">` + ext.map((c) => `<option value="${escHtml(c.id)}">${escHtml(formatContactOptionLabel(c))}</option>`).join("") + `</optgroup>`;
+        el.innerHTML = html;
+        el.value = prev;
+      });
+
+      staffIds.forEach((id) => {
+        const el = document.getElementById(id);
+        const prev = el.value;
+        el.innerHTML = `<option value="">-- Select Staff Member --</option>` + staff.map((c) => `<option value="${escHtml(c.id)}">${escHtml(formatContactOptionLabel(c))}</option>`).join("");
+        el.value = prev;
+      });
+    }
+
+    function suggestOfficeFromContact(contactSelectId, officeSelectId) {
+      const cid = document.getElementById(contactSelectId).value;
+      const officeEl = document.getElementById(officeSelectId);
+      if (!cid || officeEl.value) return;
+      const c = state.contacts.find((x) => x.id === cid);
+      if (c && c.office_id) officeEl.value = c.office_id;
+    }
+
+    function switchTab(tab) {
+      state.activeTab = tab;
+      const tabs = {
+        documents: { btn: "tabBtnDocuments", panel: "tabPanelDocuments" },
+        transactions: { btn: "tabBtnTransactions", panel: "tabPanelTransactions" },
+        contacts: { btn: "tabBtnContacts", panel: "tabPanelContacts" },
+      };
+      Object.entries(tabs).forEach(([key, ids]) => {
+        const active = key === tab;
+        document.getElementById(ids.panel).classList.toggle("hidden", !active);
+        document.getElementById(ids.btn).className = active
+          ? "tab-btn whitespace-nowrap py-3.5 px-3 sm:px-4 border-b-2 border-evsu-maroon text-evsu-maroon text-sm font-bold flex items-center gap-2 transition"
+          : "tab-btn whitespace-nowrap py-3.5 px-3 sm:px-4 border-b-2 border-transparent text-slate-600 hover:text-slate-900 text-sm font-semibold flex items-center gap-2 transition";
+      });
+    }
+
+    function quickFilterStatus(val) {
+      if (state.activeTab !== "documents") switchTab("documents");
+      const el = document.getElementById("docFilterStatus");
+      el.value = (val && el.value === val) ? "" : val;
+      loadDocuments();
+    }
+
+    function quickFilterSource(src) {
+      if (state.activeTab !== "documents") switchTab("documents");
+      const el = document.getElementById("docFilterSource");
+      el.value = (src && el.value === src) ? "" : src;
+      loadDocuments();
+    }
+
+    function updateActiveKpiHighlight(activeStatus) {
+      document.querySelectorAll("[data-kpi]").forEach((card) => {
+        card.classList.toggle("kpi-active", Boolean(activeStatus) && card.dataset.kpi === activeStatus);
+      });
+    }
+
+    function resetDocumentFilters() {
+      state.myOfficeOnly = false;
+      updateScopeButtons();
+      document.getElementById("docSearch").value = "";
+      document.getElementById("docFilterSource").value = "";
+      document.getElementById("docFilterStatus").value = "";
+      document.getElementById("docFilterDirection").value = "";
+      document.getElementById("docFilterOffice").value = "";
+      loadDashboard();
+      loadDocuments();
+    }
+
+    function resetTransactionFilters() {
+      document.getElementById("txSearch").value = "";
+      document.getElementById("txFilterStatus").value = "";
+      document.getElementById("txFilterOffice").value = "";
+      loadTransactions();
+    }
+
+    function resetContactFilters() {
+      document.getElementById("contactSearch").value = "";
+      document.getElementById("contactFilterRole").value = "";
+      document.getElementById("contactFilterOffice").value = "";
+      loadContacts();
+    }
+
+    // -------------------------------------------------------------------------
+    // RENDERERS
+    // -------------------------------------------------------------------------
+    function renderDocumentsTable(docs) {
+      const tbody = document.getElementById("documentsTableBody");
+      if (!docs.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="px-6 py-12 text-center text-sm text-slate-500">No documents match the selected filters.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = docs.map((doc) => {
+        const isStudent = (doc.submission_source || "Office") === "Student";
+        const sourceBadge = isStudent
+          ? `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-100 text-amber-950 border border-amber-300">Student Portal</span>`
+          : `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-100 text-slate-600 border border-slate-200">Office</span>`;
+
+        let senderPrimary = "Unspecified";
+        let senderSub = "";
+        if (isStudent && doc.submitted_by) {
+          senderPrimary = doc.submitted_by.full_name;
+          senderSub = `${doc.submitted_by.student_id_no || "Student"}${doc.submitted_by.program_or_department ? " • " + doc.submitted_by.program_or_department : ""}`;
+        } else if (doc.sender) {
+          senderPrimary = doc.sender.full_name;
+          senderSub = doc.sender.external_organization || doc.originating_office?.code || "";
+        }
+
+        const recipientName = doc.recipient ? doc.recipient.full_name : (doc.current_office?.name || "Target Office");
+        const assignedName = doc.assigned_personnel ? doc.assigned_personnel.full_name : "Unassigned";
+
+        return `
+          <tr class="hover:bg-slate-50/85 align-top">
+            <td class="px-4 py-3.5 whitespace-nowrap">
+              <div class="font-mono text-xs font-bold text-evsu-maroon">${escHtml(doc.reference_no)}</div>
+              <div class="mt-1 flex items-center gap-1">${directionPillHtml(doc.direction)} ${sourceBadge}</div>
+              <div class="text-[11px] text-slate-500 mt-1">${escHtml(formatDateTime(doc.date_received_or_sent))}</div>
+            </td>
+
+            <td class="px-4 py-3.5 max-w-[340px]">
+              <span class="inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-evsu-goldSoft text-evsu-goldDark border border-amber-200 mb-1">${escHtml(doc.document_type)}</span>
+              <div class="font-semibold text-slate-900 leading-snug">${escHtml(doc.subject)}</div>
+              ${doc.description ? `<p class="text-xs text-slate-500 mt-1 line-clamp-2">${escHtml(doc.description)}</p>` : ""}
+              ${renderAttachmentChips(doc.attachments)}
+            </td>
+
+            <td class="px-4 py-3.5 text-xs space-y-1 min-w-[190px]">
+              <div>
+                <span class="text-[10px] uppercase font-bold text-slate-400">From:</span>
+                <span class="font-semibold text-slate-800">${escHtml(senderPrimary)}</span>
+                ${senderSub ? `<div class="text-[11px] text-slate-500 truncate max-w-[200px]">${escHtml(senderSub)}</div>` : ""}
+              </div>
+              <div>
+                <span class="text-[10px] uppercase font-bold text-slate-400">To:</span>
+                <span class="font-medium text-slate-700">${escHtml(recipientName)}</span>
+              </div>
+            </td>
+
+            <td class="px-4 py-3.5 min-w-[200px] space-y-1.5">
+              <div>${officeBadgeHtml(doc.current_office)}</div>
+              <div class="text-xs text-slate-600">
+                <span class="text-[10px] uppercase font-bold text-slate-400">Assignee:</span>
+                <span class="${doc.assigned_personnel ? "font-medium text-slate-800" : "text-slate-400 italic"}">${escHtml(assignedName)}</span>
+              </div>
+            </td>
+
+            <td class="px-4 py-3.5 whitespace-nowrap">${statusPillHtml(doc.status)}</td>
+
+            <td class="px-4 py-3.5 whitespace-nowrap text-right">
+              <div class="inline-flex items-center justify-end gap-1.5">
+                <button type="button" onclick="openRouteModal('${escHtml(doc.id)}')" class="px-2.5 py-1.5 text-xs font-bold text-white bg-evsu-maroon hover:bg-evsu-maroonDark rounded-lg">Route / Status</button>
+                <button type="button" onclick="openTimelineModal('${escHtml(doc.id)}')" class="px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg">History</button>
+                <button type="button" onclick="openDocumentModal('${escHtml(doc.id)}')" title="Edit" class="p-1.5 text-slate-600 hover:text-evsu-maroon border border-slate-200 rounded-lg">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Z" /></svg>
+                </button>
+                <button type="button" onclick="confirmDeleteDocument('${escHtml(doc.id)}')" title="Delete" class="p-1.5 text-slate-500 hover:text-rose-700 border border-slate-200 rounded-lg">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79" /></svg>
+                </button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function renderTransactionsTable(txs) {
+      const tbody = document.getElementById("transactionsTableBody");
+      if (!txs.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="px-6 py-12 text-center text-sm text-slate-500">No transaction entries found.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = txs.map((tx) => {
+        const doc = tx.document;
+        const fromCode = tx.from_office ? tx.from_office.code : (doc?.submission_source === "Student" ? "STUDENT" : "EXT/INIT");
+        const toCode = tx.to_office ? tx.to_office.code : "—";
+        const handler = tx.handled_by_profile?.full_name || tx.handled_by?.full_name || "System / Unspecified";
+        const handlerRole = tx.handled_by_profile?.designation || tx.handled_by?.designation || "";
+
+        return `
+          <tr class="hover:bg-slate-50/85 align-top">
+            <td class="px-4 py-3.5 whitespace-nowrap text-xs font-mono text-slate-600">${escHtml(formatDateTime(tx.transaction_date))}</td>
+            <td class="px-4 py-3.5 min-w-[220px]">
+              ${doc
+                ? `<button type="button" onclick="openTimelineModal('${escHtml(doc.id)}')" class="font-mono text-xs font-bold text-evsu-maroon hover:underline text-left">${escHtml(doc.reference_no)}</button>
+                   <div class="text-xs text-slate-700 font-medium line-clamp-1 mt-0.5">${escHtml(doc.subject)}</div>`
+                : `<span class="text-xs text-slate-400 italic">Document unavailable</span>`}
+            </td>
+            <td class="px-4 py-3.5 whitespace-nowrap space-y-1">
+              <div class="text-xs font-bold text-slate-800">${escHtml(tx.action_type)}</div>
+              <div>${statusPillHtml(tx.status_after)}</div>
+            </td>
+            <td class="px-4 py-3.5 whitespace-nowrap text-xs">
+              <span class="font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">${escHtml(fromCode)}</span>
+              <span class="text-slate-400 mx-1">&rarr;</span>
+              <span class="font-mono font-bold px-2 py-0.5 rounded bg-evsu-maroon/10 text-evsu-maroon border border-evsu-maroon/20">${escHtml(toCode)}</span>
+            </td>
+            <td class="px-4 py-3.5 text-xs">
+              <div class="font-semibold text-slate-800">${escHtml(handler)}</div>
+              ${handlerRole ? `<div class="text-[11px] text-slate-500">${escHtml(handlerRole)}</div>` : ""}
+            </td>
+            <td class="px-4 py-3.5 text-xs text-slate-600 max-w-[250px]">
+              ${tx.remarks ? escHtml(tx.remarks) : `<span class="text-slate-400 italic">No remarks</span>`}
+            </td>
+            <td class="px-4 py-3.5 whitespace-nowrap text-right">
+              <button type="button" onclick="confirmDeleteTransaction('${escHtml(tx.id)}')" class="px-2.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg">Delete</button>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function renderContactsTable(contacts) {
+      const tbody = document.getElementById("contactsTableBody");
+      if (!contacts.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-12 text-center text-sm text-slate-500">No contacts found.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = contacts.map((c) => {
+        const badge = c.is_staff
+          ? `<span class="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-evsu-maroon/10 text-evsu-maroon border border-evsu-maroon/20">EVSU-OC Staff</span>`
+          : `<span class="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-100 text-slate-700 border border-slate-300">External</span>`;
+        return `
+          <tr class="hover:bg-slate-50/85 align-top">
+            <td class="px-4 py-3.5"><div class="font-bold text-slate-900">${escHtml(c.full_name)}</div><div class="mt-1">${badge}</div></td>
+            <td class="px-4 py-3.5 text-xs text-slate-700">${escHtml(c.designation || "—")}</td>
+            <td class="px-4 py-3.5 space-y-1"><div>${officeBadgeHtml(c.office)}</div>${c.external_organization ? `<div class="text-xs text-slate-600">${escHtml(c.external_organization)}</div>` : ""}</td>
+            <td class="px-4 py-3.5 text-xs text-slate-600"><div>${escHtml(c.email || "No email")}</div><div>${escHtml(c.phone || "No phone")}</div></td>
+            <td class="px-4 py-3.5 whitespace-nowrap text-right space-x-1.5">
+              <button type="button" onclick="openContactModal('${escHtml(c.id)}')" class="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg">Edit</button>
+              <button type="button" onclick="confirmDeleteContact('${escHtml(c.id)}')" class="px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg">Delete</button>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    // -------------------------------------------------------------------------
+    // MODALS
+    // -------------------------------------------------------------------------
+    function openModal(id) { document.getElementById(id).classList.remove("hidden"); }
+    function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        ["documentModal", "routeModal", "timelineModal", "previewModal", "contactModal", "confirmModal"].forEach(closeModal);
+      }
+    });
+
+    function openAttachmentPreview(url, fileName, mimeType) {
+      document.getElementById("previewFileName").textContent = fileName;
+      document.getElementById("previewDownloadLink").href = url;
+      const box = document.getElementById("previewContent");
+      const lower = (fileName || "").toLowerCase();
+
+      if ((mimeType || "").startsWith("image/") || /\.(png|jpe?g|webp|gif)$/.test(lower)) {
+        box.innerHTML = `<img src="${escHtml(url)}" alt="${escHtml(fileName)}" class="max-h-[72vh] max-w-full rounded-lg shadow border border-slate-200 object-contain" />`;
+      } else if (mimeType === "application/pdf" || lower.endsWith(".pdf")) {
+        box.innerHTML = `<iframe src="${escHtml(url)}" class="w-full h-[72vh] rounded-lg border border-slate-300 bg-white"></iframe>`;
+      } else {
+        box.innerHTML = `
+          <div class="text-center p-8 space-y-3">
+            <p class="text-sm font-semibold text-slate-700">Preview unavailable for ${escHtml(fileName)}.</p>
+            <a href="${escHtml(url)}" target="_blank" rel="noopener noreferrer" download class="inline-block px-4 py-2 text-xs font-bold bg-evsu-maroon text-white rounded-lg">Download File</a>
+          </div>
+        `;
+      }
+      openModal("previewModal");
+    }
+
+    function fillGeneratedRefNo() { document.getElementById("docRefInput").value = generateReferencePreview(); }
+
+    async function openDocumentModal(docId = null) {
+      document.getElementById("documentForm").reset();
+      populateOfficeDropdowns();
+      populateContactDropdowns();
+      const initialSection = document.getElementById("docInitialTxSection");
+      const titleEl = document.getElementById("docModalTitle");
+      const btn = document.getElementById("docSubmitBtn");
+
+      if (!docId) {
+        document.getElementById("docIdInput").value = "";
+        titleEl.textContent = "Register New Office Document";
+        btn.textContent = "Register Document";
+        initialSection.classList.remove("hidden");
+        document.getElementById("docRefInput").value = generateReferencePreview();
+        document.getElementById("docDirectionInput").value = "Incoming";
+        document.getElementById("docTypeInput").value = "Memorandum";
+        document.getElementById("docStatusInput").value = "Received";
+        document.getElementById("docDateInput").value = toLocalDateTimeInput(new Date());
+        if (CURRENT_STAFF.office_id) document.getElementById("docCurrentOfficeInput").value = CURRENT_STAFF.office_id;
+        openModal("documentModal");
+        return;
+      }
+
+      let doc = state.documents.find((d) => d.id === docId);
+      if (!doc) doc = (await apiRequest(`/api/documents/${docId}`)).document;
+
+      document.getElementById("docIdInput").value = doc.id;
+      titleEl.textContent = `Edit Document (${doc.reference_no})`;
+      btn.textContent = "Save Changes";
+      initialSection.classList.add("hidden");
+
+      document.getElementById("docRefInput").value = doc.reference_no || "";
+      document.getElementById("docDirectionInput").value = doc.direction || "Incoming";
+      document.getElementById("docTypeInput").value = doc.document_type || "Memorandum";
+      document.getElementById("docSubjectInput").value = doc.subject || "";
+      document.getElementById("docDescriptionInput").value = doc.description || "";
+      document.getElementById("docSenderInput").value = doc.sender_id || "";
+      document.getElementById("docRecipientInput").value = doc.recipient_id || "";
+      document.getElementById("docOriginOfficeInput").value = doc.originating_office_id || "";
+      document.getElementById("docCurrentOfficeInput").value = doc.current_office_id || "";
+      document.getElementById("docAssignedInput").value = doc.assigned_personnel_id || "";
+      document.getElementById("docStatusInput").value = doc.status || "Received";
+      document.getElementById("docDateInput").value = toLocalDateTimeInput(doc.date_received_or_sent);
+      openModal("documentModal");
+    }
+
+    async function submitDocumentForm(event) {
+      event.preventDefault();
+      const docId = document.getElementById("docIdInput").value.trim();
+      const btn = document.getElementById("docSubmitBtn");
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+
+      try {
+        if (docId) {
+          const payload = {
+            reference_no: document.getElementById("docRefInput").value.trim() || null,
+            direction: document.getElementById("docDirectionInput").value,
+            document_type: document.getElementById("docTypeInput").value,
+            subject: document.getElementById("docSubjectInput").value.trim(),
+            description: document.getElementById("docDescriptionInput").value.trim() || null,
+            sender_id: document.getElementById("docSenderInput").value || null,
+            recipient_id: document.getElementById("docRecipientInput").value || null,
+            originating_office_id: document.getElementById("docOriginOfficeInput").value || null,
+            current_office_id: document.getElementById("docCurrentOfficeInput").value || null,
+            assigned_personnel_id: document.getElementById("docAssignedInput").value || null,
+            status: document.getElementById("docStatusInput").value,
+            date_received_or_sent: localInputToManilaIso(document.getElementById("docDateInput").value),
+          };
+          await apiRequest(`/api/documents/${docId}`, { method: "PUT", body: JSON.stringify(payload) });
+          showToast("Document updated.");
+        } else {
+          const fd = new FormData();
+          fd.append("reference_no", document.getElementById("docRefInput").value.trim());
+          fd.append("direction", document.getElementById("docDirectionInput").value);
+          fd.append("document_type", document.getElementById("docTypeInput").value);
+          fd.append("subject", document.getElementById("docSubjectInput").value.trim());
+          fd.append("description", document.getElementById("docDescriptionInput").value.trim());
+          fd.append("sender_id", document.getElementById("docSenderInput").value);
+          fd.append("recipient_id", document.getElementById("docRecipientInput").value);
+          fd.append("originating_office_id", document.getElementById("docOriginOfficeInput").value);
+          fd.append("current_office_id", document.getElementById("docCurrentOfficeInput").value);
+          fd.append("assigned_personnel_id", document.getElementById("docAssignedInput").value);
+          fd.append("status", document.getElementById("docStatusInput").value);
+          fd.append("date_received_or_sent", localInputToManilaIso(document.getElementById("docDateInput").value));
+          fd.append("handled_by_id", document.getElementById("docInitialHandlerInput").value);
+          fd.append("initial_remarks", document.getElementById("docInitialRemarksInput").value.trim());
+
+          const files = document.getElementById("docAttachmentsInput").files;
+          Array.from(files).forEach((f) => fd.append("attachments", f));
+
+          await apiRequest("/api/documents", { method: "POST", body: fd });
+          showToast("Document registered and initial transaction logged.");
+        }
+        closeModal("documentModal");
+        await Promise.all([loadDashboard(), loadDocuments(), loadTransactions()]);
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    }
+
+    let routeActionUserEdited = false;
+    function onRouteStatusChange() {
+      if (routeActionUserEdited) return;
+      const st = document.getElementById("routeStatusInput").value;
+      document.getElementById("routeActionInput").value = DEFAULT_ACTION_BY_STATUS[st] || st;
+    }
+
+    async function openRouteModal(docId) {
+      let doc = state.documents.find((d) => d.id === docId);
+      if (!doc) doc = (await apiRequest(`/api/documents/${docId}`)).document;
+
+      populateOfficeDropdowns();
+      populateContactDropdowns();
+      routeActionUserEdited = false;
+
+      document.getElementById("routeDocIdInput").value = doc.id;
+      document.getElementById("routeDocRef").textContent = doc.reference_no;
+      document.getElementById("routeDocSubject").textContent = doc.subject;
+      document.getElementById("routeDocCurrentStatus").innerHTML = statusPillHtml(doc.status);
+      document.getElementById("routeDocCurrentOffice").textContent = doc.current_office
+        ? `Currently at: [${doc.current_office.code}] ${doc.current_office.name}`
+        : "Currently at: Unassigned";
+
+      const nextStatus =
+        doc.status === "Pending" ? "Received" :
+        doc.status === "Received" ? "Forwarded" :
+        doc.status === "Forwarded" ? "Acknowledged" :
+        doc.status === "Acknowledged" ? "Completed" : doc.status;
+
+      document.getElementById("routeStatusInput").value = nextStatus;
+      document.getElementById("routeActionInput").value = DEFAULT_ACTION_BY_STATUS[nextStatus] || nextStatus;
+      document.getElementById("routeFromOfficeInput").value = doc.current_office_id || "";
+      document.getElementById("routeToOfficeInput").value = doc.current_office_id || "";
+      document.getElementById("routeAssignedInput").value = doc.assigned_personnel_id || "";
+      document.getElementById("routeHandledByInput").value = "";
+      document.getElementById("routeDateInput").value = toLocalDateTimeInput(new Date());
+      document.getElementById("routeRemarksInput").value = "";
+      openModal("routeModal");
+    }
+
+    async function submitRouteForm(event) {
+      event.preventDefault();
+      const docId = document.getElementById("routeDocIdInput").value;
+      const btn = document.getElementById("routeSubmitBtn");
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Recording...";
+
+      const payload = {
+        status_after: document.getElementById("routeStatusInput").value,
+        action_type: document.getElementById("routeActionInput").value.trim(),
+        from_office_id: document.getElementById("routeFromOfficeInput").value || null,
+        to_office_id: document.getElementById("routeToOfficeInput").value || null,
+        assigned_personnel_id: document.getElementById("routeAssignedInput").value || null,
+        handled_by_id: document.getElementById("routeHandledByInput").value || null,
+        transaction_date: localInputToManilaIso(document.getElementById("routeDateInput").value),
+        remarks: document.getElementById("routeRemarksInput").value.trim() || null,
+      };
+
+      try {
+        await apiRequest(`/api/documents/${docId}/route`, { method: "POST", body: JSON.stringify(payload) });
+        showToast("Transaction recorded and document status updated.");
+        closeModal("routeModal");
+        await Promise.all([loadDashboard(), loadDocuments(), loadTransactions()]);
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    }
+
+    async function openTimelineModal(docId) {
+      const headerEl = document.getElementById("timelineDocHeader");
+      const containerEl = document.getElementById("timelineContainer");
+      headerEl.innerHTML = `<p class="text-xs text-slate-500">Loading document details...</p>`;
+      containerEl.innerHTML = `<p class="text-xs text-slate-500">Loading timeline...</p>`;
+
+      document.getElementById("timelineRouteBtn").onclick = () => { closeModal("timelineModal"); openRouteModal(docId); };
+      openModal("timelineModal");
+
+      try {
+        const data = await apiRequest(`/api/documents/${docId}/transactions?order=asc`);
+        const doc = data.document;
+        const txs = data.transactions || [];
+        const senderLabel = doc.submitted_by
+          ? `${doc.submitted_by.full_name} (${doc.submitted_by.student_id_no || "Student"})`
+          : (doc.sender?.full_name || "Unspecified");
+
+        headerEl.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-mono text-sm font-bold text-evsu-maroon">${escHtml(doc.reference_no)}</span>
+              ${directionPillHtml(doc.direction)}
+              <span class="text-[11px] font-bold uppercase px-2 py-0.5 rounded bg-evsu-goldSoft text-evsu-goldDark border border-amber-200">${escHtml(doc.document_type)}</span>
+            </div>
+            <div>${statusPillHtml(doc.status)}</div>
+          </div>
+          <h4 class="text-base font-bold text-slate-900 mt-3">${escHtml(doc.subject)}</h4>
+          ${doc.description ? `<p class="text-xs text-slate-600 mt-1">${escHtml(doc.description)}</p>` : ""}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-4 pt-3 border-t border-slate-200 text-xs">
+            <div><span class="font-semibold text-slate-500">Submitted By / Sender:</span> ${escHtml(senderLabel)}</div>
+            <div><span class="font-semibold text-slate-500">Current Office:</span> ${escHtml(doc.current_office ? `[${doc.current_office.code}] ${doc.current_office.name}` : "Unassigned")}</div>
+            <div><span class="font-semibold text-slate-500">Assigned Personnel:</span> ${escHtml(doc.assigned_personnel?.full_name || "Unassigned")}</div>
+            <div><span class="font-semibold text-slate-500">Date Logged:</span> ${escHtml(formatDateTime(doc.date_received_or_sent))}</div>
+          </div>
+          ${doc.attachments?.length ? `<div class="mt-3 pt-3 border-t border-slate-200"><span class="text-xs font-semibold text-slate-500">Attached Files:</span>${renderAttachmentChips(doc.attachments)}</div>` : ""}
+        `;
+
+        containerEl.innerHTML = txs.map((tx, idx) => {
+          const isLatest = idx === txs.length - 1;
+          const fromLabel = tx.from_office ? `[${tx.from_office.code}] ${tx.from_office.name}` : (doc.submission_source === "Student" ? "Student Portal" : "Origin / External");
+          const toLabel = tx.to_office ? `[${tx.to_office.code}] ${tx.to_office.name}` : "Current Office";
+          const handler = tx.handled_by_profile
+            ? `${tx.handled_by_profile.full_name}${tx.handled_by_profile.designation ? ` (${tx.handled_by_profile.designation})` : ""}`
+            : (tx.handled_by ? `${tx.handled_by.full_name}${tx.handled_by.designation ? ` (${tx.handled_by.designation})` : ""}` : "Unspecified");
+
+          return `
+            <div class="relative pl-8 pb-4 ${idx < txs.length - 1 ? "border-l-2 border-slate-200 ml-3" : "ml-3"}">
+              <span class="absolute -left-[13px] top-0 w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold ${isLatest ? "bg-evsu-maroon text-evsu-gold ring-4 ring-evsu-goldSoft" : "bg-slate-200 text-slate-700"}">${idx + 1}</span>
+              <div class="rounded-xl border ${isLatest ? "border-evsu-maroon/25 bg-rose-50/30" : "border-slate-200 bg-white"} p-3.5 space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2"><span class="text-sm font-bold text-slate-900">${escHtml(tx.action_type)}</span>${statusPillHtml(tx.status_after)}</div>
+                  <span class="font-mono text-[11px] text-slate-500">${escHtml(formatDateTime(tx.transaction_date))}</span>
+                </div>
+                <div class="text-xs text-slate-700">${escHtml(fromLabel)} <span class="text-evsu-maroon font-bold">&rarr;</span> <strong>${escHtml(toLabel)}</strong></div>
+                <div class="text-xs text-slate-600"><span class="font-semibold text-slate-500">Handled by:</span> ${escHtml(handler)}</div>
+                ${tx.remarks ? `<div class="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">${escHtml(tx.remarks)}</div>` : ""}
+              </div>
+            </div>
+          `;
+        }).join("");
+      } catch (err) {
+        containerEl.innerHTML = `<p class="text-sm text-rose-700">${escHtml(err.message)}</p>`;
+      }
+    }
+
+    function onContactRoleToggle() {
+      const isStaff = document.querySelector('input[name="contactRoleType"]:checked')?.value === "true";
+      const officeEl = document.getElementById("contactOfficeInput");
+      if (!isStaff && !officeEl.value) {
+        const ext = state.offices.find((o) => o.code === "EXT");
+        if (ext) officeEl.value = ext.id;
+      }
+    }
+
+    function openContactModal(contactId = null) {
+      document.getElementById("contactForm").reset();
+      populateOfficeDropdowns();
+      const titleEl = document.getElementById("contactModalTitle");
+      const btn = document.getElementById("contactSubmitBtn");
+
+      if (!contactId) {
+        document.getElementById("contactIdInput").value = "";
+        titleEl.textContent = "Add Contact / Campus Personnel";
+        btn.textContent = "Add Contact";
+        document.querySelector('input[name="contactRoleType"][value="true"]').checked = true;
+        onContactRoleToggle();
+        openModal("contactModal");
+        return;
+      }
+
+      const c = state.contacts.find((x) => x.id === contactId);
+      if (!c) return;
+      document.getElementById("contactIdInput").value = c.id;
+      titleEl.textContent = `Edit Contact (${c.full_name})`;
+      btn.textContent = "Save Changes";
+      document.querySelector(`input[name="contactRoleType"][value="${c.is_staff ? "true" : "false"}"]`).checked = true;
+      document.getElementById("contactNameInput").value = c.full_name || "";
+      document.getElementById("contactDesignationInput").value = c.designation || "";
+      document.getElementById("contactOfficeInput").value = c.office_id || "";
+      document.getElementById("contactExtOrgInput").value = c.external_organization || "";
+      document.getElementById("contactEmailInput").value = c.email || "";
+      document.getElementById("contactPhoneInput").value = c.phone || "";
+      openModal("contactModal");
+    }
+
+    async function submitContactForm(event) {
+      event.preventDefault();
+      const cid = document.getElementById("contactIdInput").value.trim();
+      const btn = document.getElementById("contactSubmitBtn");
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+
+      const payload = {
+        full_name: document.getElementById("contactNameInput").value.trim(),
+        designation: document.getElementById("contactDesignationInput").value.trim() || null,
+        office_id: document.getElementById("contactOfficeInput").value || null,
+        external_organization: document.getElementById("contactExtOrgInput").value.trim() || null,
+        email: document.getElementById("contactEmailInput").value.trim() || null,
+        phone: document.getElementById("contactPhoneInput").value.trim() || null,
+        is_staff: document.querySelector('input[name="contactRoleType"]:checked')?.value === "true",
+      };
+
+      try {
+        if (cid) {
+          await apiRequest(`/api/contacts/${cid}`, { method: "PUT", body: JSON.stringify(payload) });
+          showToast("Contact updated.");
+        } else {
+          await apiRequest("/api/contacts", { method: "POST", body: JSON.stringify(payload) });
+          showToast("Contact added.");
+        }
+        closeModal("contactModal");
+        await Promise.all([loadContacts(), loadDashboard(), loadDocuments()]);
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    }
+
+    function openConfirmModal(title, message, onConfirm) {
+      document.getElementById("confirmTitle").textContent = title;
+      document.getElementById("confirmMessage").textContent = message;
+      state.pendingConfirmAction = onConfirm;
+      openModal("confirmModal");
+    }
+
+    async function executePendingConfirm() {
+      if (!state.pendingConfirmAction) return;
+      const btn = document.getElementById("confirmExecuteBtn");
+      btn.disabled = true;
+      btn.textContent = "Deleting...";
+      try {
+        await state.pendingConfirmAction();
+        closeModal("confirmModal");
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Delete Permanently";
+        state.pendingConfirmAction = null;
+      }
+    }
+
+    function confirmDeleteDocument(docId) {
+      const doc = state.documents.find((d) => d.id === docId);
+      openConfirmModal(
+        "Delete Document Record?",
+        `Delete ${doc ? doc.reference_no : "this document"}? All attachments and transaction history will also be permanently deleted.`,
+        async () => {
+          await apiRequest(`/api/documents/${docId}`, { method: "DELETE" });
+          showToast("Document deleted.");
+          await Promise.all([loadDashboard(), loadDocuments(), loadTransactions()]);
+        }
+      );
+    }
+
+    function confirmDeleteTransaction(txId) {
+      openConfirmModal(
+        "Delete Transaction Entry?",
+        "Permanently remove this transaction audit entry?",
+        async () => {
+          await apiRequest(`/api/transactions/${txId}`, { method: "DELETE" });
+          showToast("Transaction deleted.");
+          await Promise.all([loadDashboard(), loadTransactions()]);
+        }
+      );
+    }
+
+    function confirmDeleteContact(cid) {
+      const c = state.contacts.find((x) => x.id === cid);
+      openConfirmModal(
+        "Delete Directory Contact?",
+        `Remove ${c ? c.full_name : "this contact"} from the directory?`,
+        async () => {
+          await apiRequest(`/api/contacts/${cid}`, { method: "DELETE" });
+          showToast("Contact deleted.");
+          await Promise.all([loadContacts(), loadDashboard(), loadDocuments(), loadTransactions()]);
+        }
+      );
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+      switchTab("documents");
+      updateClock();
+      setInterval(updateClock, 1000);
+      bootstrapApp();
+    });
+  </script>
+</body>
+</html>

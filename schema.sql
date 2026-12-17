@@ -1,13 +1,14 @@
 -- =============================================================================
 -- Campus-Based Document Transaction and Monitoring System (EVSU-OC DTMS)
 -- Eastern Visayas State University – Ormoc Campus
--- Complete Supabase PostgreSQL Schema, Indexes, Triggers, RLS, & Seed Data
+-- Complete Supabase PostgreSQL Schema: Auth Profiles, Documents, Storage & Views
 -- =============================================================================
--- Run this script once in your Supabase SQL Editor. It is idempotent and safe
--- to re-run without duplicating seeded offices, contacts, or sample records.
+-- Idempotent script: Safe to run on a fresh Supabase database OR re-run on an
+-- existing EVSU-OC DTMS database to upgrade Auth, Profiles, & Storage Attachments.
 -- =============================================================================
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 -- -----------------------------------------------------------------------------
 -- 1. OFFICES TABLE
@@ -21,7 +22,28 @@ CREATE TABLE IF NOT EXISTS public.offices (
 );
 
 -- -----------------------------------------------------------------------------
--- 2. CONTACTS TABLE (Senders, Recipients, and Campus Personnel)
+-- 2. PROFILES TABLE (Linked to Supabase Auth auth.users)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.profiles (
+    id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    role VARCHAR(20) NOT NULL
+        CONSTRAINT chk_profiles_role
+        CHECK (role IN ('student', 'staff')),
+    full_name VARCHAR(150) NOT NULL,
+    email VARCHAR(150) NOT NULL UNIQUE,
+    student_id_no VARCHAR(50),
+    program_or_department VARCHAR(120),
+    year_level VARCHAR(20),
+    designation VARCHAR(120),
+    office_id UUID
+        CONSTRAINT fk_profiles_office
+        REFERENCES public.offices(id)
+        ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- -----------------------------------------------------------------------------
+-- 3. CONTACTS TABLE (Senders, Recipients, and Campus Personnel Directory)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.contacts (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -39,7 +61,7 @@ CREATE TABLE IF NOT EXISTS public.contacts (
 );
 
 -- -----------------------------------------------------------------------------
--- 3. DOCUMENTS TABLE
+-- 4. DOCUMENTS TABLE (With Student Submission Support & Returned Status)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.documents (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -47,18 +69,7 @@ CREATE TABLE IF NOT EXISTS public.documents (
     direction VARCHAR(20) NOT NULL
         CONSTRAINT chk_documents_direction
         CHECK (direction IN ('Incoming', 'Outgoing', 'Internal')),
-    document_type VARCHAR(60) NOT NULL
-        CONSTRAINT chk_documents_type
-        CHECK (document_type IN (
-            'Memorandum',
-            'Office Order',
-            'Letter',
-            'Indorsement',
-            'Purchase Request',
-            'Voucher/Payroll',
-            'Report',
-            'Other'
-        )),
+    document_type VARCHAR(60) NOT NULL,
     subject VARCHAR(255) NOT NULL,
     description TEXT,
     sender_id UUID
@@ -81,16 +92,93 @@ CREATE TABLE IF NOT EXISTS public.documents (
         CONSTRAINT fk_documents_assigned_personnel
         REFERENCES public.contacts(id)
         ON DELETE SET NULL,
-    status VARCHAR(30) NOT NULL DEFAULT 'Received'
-        CONSTRAINT chk_documents_status
-        CHECK (status IN ('Received', 'Pending', 'Forwarded', 'Acknowledged', 'Completed')),
+    submitted_by_profile_id UUID
+        CONSTRAINT fk_documents_submitted_by_profile
+        REFERENCES public.profiles(id)
+        ON DELETE SET NULL,
+    submission_source VARCHAR(30) NOT NULL DEFAULT 'Office',
+    status VARCHAR(30) NOT NULL DEFAULT 'Received',
     date_received_or_sent TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Upgrade existing documents table in-place if upgrading from v1 schema
+ALTER TABLE public.documents
+    ADD COLUMN IF NOT EXISTS submitted_by_profile_id UUID;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'fk_documents_submitted_by_profile'
+    ) THEN
+        ALTER TABLE public.documents
+            ADD CONSTRAINT fk_documents_submitted_by_profile
+            FOREIGN KEY (submitted_by_profile_id)
+            REFERENCES public.profiles(id)
+            ON DELETE SET NULL;
+    END IF;
+END $$;
+
+ALTER TABLE public.documents
+    ADD COLUMN IF NOT EXISTS submission_source VARCHAR(30) NOT NULL DEFAULT 'Office';
+
+ALTER TABLE public.documents
+    DROP CONSTRAINT IF EXISTS chk_documents_submission_source;
+ALTER TABLE public.documents
+    ADD CONSTRAINT chk_documents_submission_source
+    CHECK (submission_source IN ('Student', 'Office'));
+
+ALTER TABLE public.documents
+    DROP CONSTRAINT IF EXISTS chk_documents_status;
+ALTER TABLE public.documents
+    ADD CONSTRAINT chk_documents_status
+    CHECK (status IN ('Received', 'Pending', 'Forwarded', 'Acknowledged', 'Completed', 'Returned'));
+
+ALTER TABLE public.documents
+    DROP CONSTRAINT IF EXISTS chk_documents_type;
+ALTER TABLE public.documents
+    ADD CONSTRAINT chk_documents_type
+    CHECK (document_type IN (
+        'Memorandum',
+        'Office Order',
+        'Letter',
+        'Indorsement',
+        'Purchase Request',
+        'Voucher/Payroll',
+        'Report',
+        'Request Letter',
+        'Clearance Form',
+        'Excuse Letter',
+        'Scholarship Document',
+        'Enrollment / Academic Form',
+        'Application',
+        'Other'
+    ));
+
 -- -----------------------------------------------------------------------------
--- 4. DOCUMENT TRANSACTIONS TABLE (Chronological Routing & Confirmation Log)
+-- 5. DOCUMENT ATTACHMENTS TABLE (Supabase Storage Metadata)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.document_attachments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    document_id UUID NOT NULL
+        CONSTRAINT fk_attachments_document
+        REFERENCES public.documents(id)
+        ON DELETE CASCADE,
+    uploaded_by_id UUID
+        CONSTRAINT fk_attachments_uploaded_by
+        REFERENCES public.profiles(id)
+        ON DELETE SET NULL,
+    file_name VARCHAR(255) NOT NULL,
+    storage_path TEXT NOT NULL,
+    public_url TEXT NOT NULL,
+    mime_type VARCHAR(100),
+    file_size_bytes BIGINT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- -----------------------------------------------------------------------------
+-- 6. DOCUMENT TRANSACTIONS TABLE (With Authenticated Profile Tracking)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.document_transactions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -107,22 +195,50 @@ CREATE TABLE IF NOT EXISTS public.document_transactions (
         CONSTRAINT fk_transactions_to_office
         REFERENCES public.offices(id)
         ON DELETE SET NULL,
-    status_after VARCHAR(30) NOT NULL
-        CONSTRAINT chk_transactions_status_after
-        CHECK (status_after IN ('Received', 'Pending', 'Forwarded', 'Acknowledged', 'Completed')),
+    status_after VARCHAR(30) NOT NULL,
     handled_by_id UUID
         CONSTRAINT fk_transactions_handled_by
         REFERENCES public.contacts(id)
+        ON DELETE SET NULL,
+    handled_by_profile_id UUID
+        CONSTRAINT fk_transactions_handled_by_profile
+        REFERENCES public.profiles(id)
         ON DELETE SET NULL,
     transaction_date TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     remarks TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE public.document_transactions
+    ADD COLUMN IF NOT EXISTS handled_by_profile_id UUID;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'fk_transactions_handled_by_profile'
+    ) THEN
+        ALTER TABLE public.document_transactions
+            ADD CONSTRAINT fk_transactions_handled_by_profile
+            FOREIGN KEY (handled_by_profile_id)
+            REFERENCES public.profiles(id)
+            ON DELETE SET NULL;
+    END IF;
+END $$;
+
+ALTER TABLE public.document_transactions
+    DROP CONSTRAINT IF EXISTS chk_transactions_status_after;
+ALTER TABLE public.document_transactions
+    ADD CONSTRAINT chk_transactions_status_after
+    CHECK (status_after IN ('Received', 'Pending', 'Forwarded', 'Acknowledged', 'Completed', 'Returned'));
+
 -- -----------------------------------------------------------------------------
--- 5. INDEXES FOR FAST FILTERING & ROUTING QUERIES
+-- 7. INDEXES FOR FAST FILTERING & ROUTING QUERIES
 -- -----------------------------------------------------------------------------
 CREATE INDEX IF NOT EXISTS idx_offices_category ON public.offices(category);
+
+CREATE INDEX IF NOT EXISTS idx_profiles_role ON public.profiles(role);
+CREATE INDEX IF NOT EXISTS idx_profiles_office_id ON public.profiles(office_id);
+CREATE INDEX IF NOT EXISTS idx_profiles_student_id_no ON public.profiles(student_id_no);
 
 CREATE INDEX IF NOT EXISTS idx_contacts_office_id ON public.contacts(office_id);
 CREATE INDEX IF NOT EXISTS idx_contacts_is_staff ON public.contacts(is_staff);
@@ -131,20 +247,26 @@ CREATE INDEX IF NOT EXISTS idx_contacts_full_name ON public.contacts(full_name);
 CREATE INDEX IF NOT EXISTS idx_documents_status ON public.documents(status);
 CREATE INDEX IF NOT EXISTS idx_documents_direction ON public.documents(direction);
 CREATE INDEX IF NOT EXISTS idx_documents_document_type ON public.documents(document_type);
+CREATE INDEX IF NOT EXISTS idx_documents_submission_source ON public.documents(submission_source);
+CREATE INDEX IF NOT EXISTS idx_documents_submitted_by_profile ON public.documents(submitted_by_profile_id);
 CREATE INDEX IF NOT EXISTS idx_documents_originating_office ON public.documents(originating_office_id);
 CREATE INDEX IF NOT EXISTS idx_documents_current_office ON public.documents(current_office_id);
 CREATE INDEX IF NOT EXISTS idx_documents_assigned_personnel ON public.documents(assigned_personnel_id);
 CREATE INDEX IF NOT EXISTS idx_documents_date_received_or_sent ON public.documents(date_received_or_sent DESC);
 CREATE INDEX IF NOT EXISTS idx_documents_updated_at ON public.documents(updated_at DESC);
 
+CREATE INDEX IF NOT EXISTS idx_attachments_document_id ON public.document_attachments(document_id);
+CREATE INDEX IF NOT EXISTS idx_attachments_uploaded_by ON public.document_attachments(uploaded_by_id);
+
 CREATE INDEX IF NOT EXISTS idx_transactions_document_id ON public.document_transactions(document_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_transaction_date ON public.document_transactions(transaction_date DESC);
 CREATE INDEX IF NOT EXISTS idx_transactions_from_office ON public.document_transactions(from_office_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_to_office ON public.document_transactions(to_office_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_handled_by ON public.document_transactions(handled_by_id);
+CREATE INDEX IF NOT EXISTS idx_transactions_handled_by_profile ON public.document_transactions(handled_by_profile_id);
 
 -- -----------------------------------------------------------------------------
--- 6. AUTO-UPDATE TRIGGER FOR documents.updated_at
+-- 8. AUTO-UPDATE TRIGGER FOR documents.updated_at
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.set_documents_updated_at()
 RETURNS TRIGGER
@@ -163,23 +285,27 @@ CREATE TRIGGER trg_documents_updated_at
     EXECUTE FUNCTION public.set_documents_updated_at();
 
 -- -----------------------------------------------------------------------------
--- 7. SUPABASE DATA API GRANTS & ROW-LEVEL SECURITY POLICIES
+-- 9. SUPABASE DATA API GRANTS & ROW-LEVEL SECURITY POLICIES
 -- -----------------------------------------------------------------------------
--- Note: This Flask application accesses Supabase server-side using the project
--- API key configured in .env. If you later enable per-office Supabase Auth,
--- tighten these policies to scope rows to authenticated office accounts.
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
 
 ALTER TABLE public.offices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.contacts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.documents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.document_attachments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.document_transactions ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Allow full access to offices for DTMS app" ON public.offices;
 CREATE POLICY "Allow full access to offices for DTMS app"
     ON public.offices FOR ALL TO anon, authenticated
+    USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow full access to profiles for DTMS app" ON public.profiles;
+CREATE POLICY "Allow full access to profiles for DTMS app"
+    ON public.profiles FOR ALL TO anon, authenticated
     USING (true) WITH CHECK (true);
 
 DROP POLICY IF EXISTS "Allow full access to contacts for DTMS app" ON public.contacts;
@@ -192,13 +318,43 @@ CREATE POLICY "Allow full access to documents for DTMS app"
     ON public.documents FOR ALL TO anon, authenticated
     USING (true) WITH CHECK (true);
 
+DROP POLICY IF EXISTS "Allow full access to document_attachments for DTMS app" ON public.document_attachments;
+CREATE POLICY "Allow full access to document_attachments for DTMS app"
+    ON public.document_attachments FOR ALL TO anon, authenticated
+    USING (true) WITH CHECK (true);
+
 DROP POLICY IF EXISTS "Allow full access to document_transactions for DTMS app" ON public.document_transactions;
 CREATE POLICY "Allow full access to document_transactions for DTMS app"
     ON public.document_transactions FOR ALL TO anon, authenticated
     USING (true) WITH CHECK (true);
 
 -- -----------------------------------------------------------------------------
--- 8. SEED DATA: AUTHENTIC EVSU – ORMOC CAMPUS OFFICES (16 OFFICES)
+-- 10. SUPABASE STORAGE BUCKET: document-attachments
+-- -----------------------------------------------------------------------------
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('document-attachments', 'document-attachments', TRUE)
+ON CONFLICT (id) DO NOTHING;
+
+DROP POLICY IF EXISTS "Allow public read on document-attachments" ON storage.objects;
+CREATE POLICY "Allow public read on document-attachments"
+    ON storage.objects FOR SELECT USING (bucket_id = 'document-attachments');
+
+DROP POLICY IF EXISTS "Allow insert on document-attachments" ON storage.objects;
+CREATE POLICY "Allow insert on document-attachments"
+    ON storage.objects FOR INSERT WITH CHECK (bucket_id = 'document-attachments');
+
+DROP POLICY IF EXISTS "Allow update on document-attachments" ON storage.objects;
+CREATE POLICY "Allow update on document-attachments"
+    ON storage.objects FOR UPDATE
+    USING (bucket_id = 'document-attachments')
+    WITH CHECK (bucket_id = 'document-attachments');
+
+DROP POLICY IF EXISTS "Allow delete on document-attachments" ON storage.objects;
+CREATE POLICY "Allow delete on document-attachments"
+    ON storage.objects FOR DELETE USING (bucket_id = 'document-attachments');
+
+-- -----------------------------------------------------------------------------
+-- 11. SEED DATA: AUTHENTIC EVSU – ORMOC CAMPUS OFFICES (16 OFFICES)
 -- -----------------------------------------------------------------------------
 INSERT INTO public.offices (id, code, name, category) VALUES
     ('10000000-0000-4000-8000-000000000001', 'OCD',  'Office of the Campus Director',             'Executive'),
@@ -220,7 +376,7 @@ INSERT INTO public.offices (id, code, name, category) VALUES
 ON CONFLICT (code) DO NOTHING;
 
 -- -----------------------------------------------------------------------------
--- 9. SEED DATA: EVSU-OC PERSONNEL & EXTERNAL CONTACTS (6 CONTACTS)
+-- 12. SEED DATA: EVSU-OC PERSONNEL & EXTERNAL CONTACTS (6 CONTACTS)
 -- -----------------------------------------------------------------------------
 INSERT INTO public.contacts (id, full_name, designation, email, phone, office_id, external_organization, is_staff) VALUES
     (
@@ -286,12 +442,12 @@ INSERT INTO public.contacts (id, full_name, designation, email, phone, office_id
 ON CONFLICT (id) DO NOTHING;
 
 -- -----------------------------------------------------------------------------
--- 10. SEED DATA: SAMPLE DOCUMENTS & INITIAL TRANSACTION HISTORY
+-- 13. SEED DATA: SAMPLE DOCUMENTS & INITIAL TRANSACTION HISTORY
 -- -----------------------------------------------------------------------------
 INSERT INTO public.documents (
     id, reference_no, direction, document_type, subject, description,
     sender_id, recipient_id, originating_office_id, current_office_id,
-    assigned_personnel_id, status, date_received_or_sent
+    assigned_personnel_id, submission_source, status, date_received_or_sent
 ) VALUES
     (
         '30000000-0000-4000-8000-000000000001',
@@ -305,6 +461,7 @@ INSERT INTO public.documents (
         '10000000-0000-4000-8000-000000000016',
         '10000000-0000-4000-8000-000000000002',
         '20000000-0000-4000-8000-000000000002',
+        'Office',
         'Forwarded',
         NOW() - INTERVAL '2 days'
     ),
@@ -320,6 +477,7 @@ INSERT INTO public.documents (
         '10000000-0000-4000-8000-000000000009',
         '10000000-0000-4000-8000-000000000005',
         '20000000-0000-4000-8000-000000000005',
+        'Office',
         'Pending',
         NOW() - INTERVAL '1 day'
     ),
@@ -335,6 +493,7 @@ INSERT INTO public.documents (
         '10000000-0000-4000-8000-000000000003',
         '10000000-0000-4000-8000-000000000001',
         '20000000-0000-4000-8000-000000000001',
+        'Office',
         'Received',
         NOW() - INTERVAL '14 hours'
     ),
@@ -350,6 +509,7 @@ INSERT INTO public.documents (
         '10000000-0000-4000-8000-000000000015',
         '10000000-0000-4000-8000-000000000016',
         '20000000-0000-4000-8000-000000000001',
+        'Office',
         'Acknowledged',
         NOW() - INTERVAL '3 days'
     ),
@@ -365,6 +525,7 @@ INSERT INTO public.documents (
         '10000000-0000-4000-8000-000000000001',
         '10000000-0000-4000-8000-000000000008',
         '20000000-0000-4000-8000-000000000003',
+        'Office',
         'Completed',
         NOW() - INTERVAL '5 days'
     )
@@ -476,7 +637,7 @@ INSERT INTO public.document_transactions (
 ON CONFLICT (id) DO NOTHING;
 
 -- -----------------------------------------------------------------------------
--- 11. HUMAN-READABLE SUPABASE VIEWS (Resolve UUIDs to Names & Office Codes)
+-- 14. HUMAN-READABLE SUPABASE VIEWS (Resolve UUIDs to Names & Office Codes)
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE VIEW public.v_transaction_history
 WITH (security_invoker = true) AS
@@ -488,14 +649,15 @@ SELECT
     d.subject AS document_subject,
     d.document_type,
     d.direction,
+    d.submission_source,
     dt.action_type,
     dt.status_after,
     COALESCE(fo.code, 'EXT/INIT') AS from_office_code,
     fo.name AS from_office_name,
     to_off.code AS to_office_code,
     to_off.name AS to_office_name,
-    hb.full_name AS handled_by_name,
-    hb.designation AS handled_by_designation,
+    COALESCE(hp.full_name, hb.full_name) AS handled_by_name,
+    COALESCE(hp.designation, hb.designation) AS handled_by_designation,
     dt.remarks,
     dt.created_at
 FROM public.document_transactions dt
@@ -503,6 +665,7 @@ LEFT JOIN public.documents d ON d.id = dt.document_id
 LEFT JOIN public.offices fo ON fo.id = dt.from_office_id
 LEFT JOIN public.offices to_off ON to_off.id = dt.to_office_id
 LEFT JOIN public.contacts hb ON hb.id = dt.handled_by_id
+LEFT JOIN public.profiles hp ON hp.id = dt.handled_by_profile_id
 ORDER BY dt.transaction_date DESC, dt.created_at DESC;
 
 CREATE OR REPLACE VIEW public.v_documents_overview
@@ -510,12 +673,15 @@ WITH (security_invoker = true) AS
 SELECT
     d.id AS document_id,
     d.reference_no,
+    d.submission_source,
     d.direction,
     d.document_type,
     d.subject,
     d.status,
-    s.full_name AS sender_name,
-    COALESCE(s.external_organization, so.name) AS sender_organization,
+    COALESCE(sp.full_name, s.full_name) AS sender_name,
+    sp.student_id_no,
+    sp.program_or_department,
+    COALESCE(sp.program_or_department, s.external_organization, so.name) AS sender_organization,
     r.full_name AS recipient_name,
     oo.code AS originating_office_code,
     oo.name AS originating_office_name,
@@ -527,6 +693,7 @@ SELECT
     d.description,
     d.updated_at
 FROM public.documents d
+LEFT JOIN public.profiles sp ON sp.id = d.submitted_by_profile_id
 LEFT JOIN public.contacts s ON s.id = d.sender_id
 LEFT JOIN public.offices so ON so.id = s.office_id
 LEFT JOIN public.contacts r ON r.id = d.recipient_id

@@ -1,22 +1,30 @@
 """
 Campus-Based Document Transaction and Monitoring System (EVSU-OC DTMS)
 Eastern Visayas State University - Ormoc Campus
-Flask REST API Server & Supabase PostgreSQL Integration
+Flask REST API Server, Supabase Auth (Dual-Portal), & Supabase Storage Integration
 """
 
 from __future__ import annotations
 
+import base64
+import json
+import mimetypes
 import os
 import re
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from typing import Any, Callable
 
 from dotenv import load_dotenv
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 from postgrest.exceptions import APIError
-from supabase import Client, create_client
+from storage3.utils import StorageException
+from supabase import Client, ClientOptions, create_client
+from supabase_auth.errors import AuthApiError
+from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.utils import secure_filename
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
@@ -27,12 +35,20 @@ app = Flask(
     static_folder=os.path.join(BASE_DIR, "static"),
 )
 app.secret_key = os.getenv("FLASK_SECRET_KEY", "evsu-oc-dtms-dev-secret-key")
+app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB request cap
 
 # Philippine Standard Time (UTC+8, no DST) avoids Windows tzdata dependency issues
 PH_TZ = timezone(timedelta(hours=8))
 
+STORAGE_BUCKET = "document-attachments"
+MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB per attachment
+ALLOWED_ATTACHMENT_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".doc", ".docx"}
+
+VALID_ROLES = ("student", "staff")
 VALID_DIRECTIONS = ("Incoming", "Outgoing", "Internal")
-VALID_DOCUMENT_TYPES = (
+VALID_SUBMISSION_SOURCES = ("Student", "Office")
+
+OFFICE_DOCUMENT_TYPES = (
     "Memorandum",
     "Office Order",
     "Letter",
@@ -42,8 +58,20 @@ VALID_DOCUMENT_TYPES = (
     "Report",
     "Other",
 )
-VALID_STATUSES = ("Received", "Pending", "Forwarded", "Acknowledged", "Completed")
+STUDENT_DOCUMENT_TYPES = (
+    "Request Letter",
+    "Clearance Form",
+    "Excuse Letter",
+    "Scholarship Document",
+    "Enrollment / Academic Form",
+    "Application",
+    "Other",
+)
+VALID_DOCUMENT_TYPES = tuple(dict.fromkeys(OFFICE_DOCUMENT_TYPES + STUDENT_DOCUMENT_TYPES))
+
+VALID_STATUSES = ("Received", "Pending", "Forwarded", "Acknowledged", "Completed", "Returned")
 ACTION_NEEDED_STATUSES = ("Received", "Pending", "Forwarded")
+STUDENT_IN_PROGRESS_STATUSES = ("Received", "Pending", "Forwarded", "Acknowledged")
 
 DEFAULT_ACTION_BY_STATUS = {
     "Received": "Received at Office",
@@ -51,6 +79,7 @@ DEFAULT_ACTION_BY_STATUS = {
     "Forwarded": "Forwarded to Office",
     "Acknowledged": "Acknowledged Receipt",
     "Completed": "Completed & Released",
+    "Returned": "Returned to Student for Revision",
 }
 
 OFFICE_SORT_ORDER = {
@@ -73,6 +102,11 @@ OFFICE_SORT_ORDER = {
 }
 
 # Explicit FK disambiguation for PostgREST joins
+PROFILES_SELECT = (
+    "*, "
+    "office:offices!fk_profiles_office(id, code, name, category)"
+)
+
 CONTACTS_SELECT = (
     "*, "
     "office:offices!fk_contacts_office(id, code, name, category)"
@@ -84,18 +118,21 @@ DOCUMENTS_SELECT = (
     "recipient:contacts!fk_documents_recipient(id, full_name, designation, office_id, external_organization, is_staff), "
     "assigned_personnel:contacts!fk_documents_assigned_personnel(id, full_name, designation, office_id, is_staff), "
     "originating_office:offices!fk_documents_originating_office(id, code, name, category), "
-    "current_office:offices!fk_documents_current_office(id, code, name, category)"
+    "current_office:offices!fk_documents_current_office(id, code, name, category), "
+    "submitted_by:profiles!fk_documents_submitted_by_profile(id, full_name, email, student_id_no, program_or_department, year_level, role), "
+    "attachments:document_attachments!fk_attachments_document(id, file_name, storage_path, public_url, mime_type, file_size_bytes, uploaded_by_id, created_at)"
 )
 
 TRANSACTIONS_SELECT = (
     "*, "
-    "document:documents!fk_transactions_document(id, reference_no, subject, document_type, direction, status), "
+    "document:documents!fk_transactions_document(id, reference_no, subject, document_type, direction, status, submission_source), "
     "from_office:offices!fk_transactions_from_office(id, code, name, category), "
     "to_office:offices!fk_transactions_to_office(id, code, name, category), "
-    "handled_by:contacts!fk_transactions_handled_by(id, full_name, designation, office_id, is_staff)"
+    "handled_by:contacts!fk_transactions_handled_by(id, full_name, designation, office_id, is_staff), "
+    "handled_by_profile:profiles!fk_transactions_handled_by_profile(id, full_name, email, designation, role, office_id)"
 )
 
-_supabase_client: Client | None = None
+_base_supabase_client: Client | None = None
 
 
 class AppError(Exception):
@@ -131,15 +168,9 @@ def normalize_supabase_url(raw_url: str | None) -> str:
     return url
 
 
-def get_supabase() -> Client:
-    """Return a lazily initialized Supabase client, raising ConfigurationError if unset."""
-    global _supabase_client
-    if _supabase_client is not None:
-        return _supabase_client
-
+def _read_supabase_config() -> tuple[str, str]:
     url = normalize_supabase_url(os.getenv("SUPABASE_URL"))
     key = (os.getenv("SUPABASE_KEY") or "").strip()
-
     if (
         not url
         or not key
@@ -151,15 +182,90 @@ def get_supabase() -> Client:
             "Supabase credentials are missing or still using placeholder values. "
             "Set SUPABASE_URL and SUPABASE_KEY in .env."
         )
+    return url, key
 
-    _supabase_client = create_client(url, key)
-    return _supabase_client
+
+def create_stateless_client(access_token: str | None = None) -> Client:
+    """Create a non-persistent Supabase client so concurrent user sessions never collide."""
+    url, key = _read_supabase_config()
+    headers = {"Authorization": f"Bearer {access_token}"} if access_token else {}
+    opts = ClientOptions(
+        headers=headers,
+        persist_session=False,
+        auto_refresh_token=False,
+    )
+    return create_client(url, key, options=opts)
+
+
+def _jwt_is_expired(token: str) -> bool:
+    """Inspect JWT exp claim locally without network round-trip."""
+    try:
+        parts = token.split(".")
+        if len(parts) < 2:
+            return True
+        padded = parts[1] + "=" * (-len(parts[1]) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("utf-8")).decode("utf-8"))
+        exp = payload.get("exp")
+        return bool(exp is not None and time.time() >= float(exp) - 30)
+    except Exception:
+        return True
+
+
+def _resolve_session_access_token() -> str | None:
+    """Return a valid user JWT from Flask session, refreshing if needed."""
+    token = session.get("access_token")
+    if not token:
+        return None
+    if not _jwt_is_expired(token):
+        return token
+
+    refresh_token = session.get("refresh_token")
+    if refresh_token:
+        try:
+            auth_client = create_stateless_client()
+            refreshed = auth_client.auth.refresh_session(refresh_token)
+            if refreshed and refreshed.session:
+                session["access_token"] = refreshed.session.access_token
+                session["refresh_token"] = refreshed.session.refresh_token
+                return refreshed.session.access_token
+        except Exception:
+            pass
+
+    session.pop("access_token", None)
+    session.pop("refresh_token", None)
+    return None
+
+
+def get_supabase(use_user_token: bool = True) -> Client:
+    """Return a Supabase client scoped to the logged-in user JWT when available."""
+    global _base_supabase_client
+    if use_user_token:
+        try:
+            token = _resolve_session_access_token()
+            if token:
+                return create_stateless_client(access_token=token)
+        except RuntimeError:
+            # Outside request context (e.g., startup or CLI diagnostics)
+            pass
+
+    if _base_supabase_client is None:
+        _base_supabase_client = create_stateless_client()
+    return _base_supabase_client
 
 
 def reset_supabase_client() -> None:
-    """Clear the cached Supabase client (useful for testing or re-configuration)."""
-    global _supabase_client
-    _supabase_client = None
+    global _base_supabase_client
+    _base_supabase_client = None
+
+
+@app.errorhandler(RequestEntityTooLarge)
+def handle_payload_too_large(_err: RequestEntityTooLarge) -> Any:
+    return jsonify(
+        {
+            "error": "Uploaded files exceed the 25 MB maximum request size.",
+            "code": "PAYLOAD_TOO_LARGE",
+        }
+    ), 413
 
 
 def handle_api_error(fn: Callable[..., Any]) -> Callable[..., Any]:
@@ -174,14 +280,47 @@ def handle_api_error(fn: Callable[..., Any]) -> Callable[..., Any]:
             if exc.details is not None:
                 payload["details"] = exc.details
             return jsonify(payload), exc.status_code
-        except APIError as exc:
-            pg_code = getattr(exc, "code", None) or ""
+        except AuthApiError as exc:
             msg = getattr(exc, "message", None) or str(exc)
-            if pg_code == "PGRST205" or "Could not find the table" in msg:
+            lowered = msg.lower()
+            if "already registered" in lowered or "already exists" in lowered:
+                return jsonify({"error": "An account with this email is already registered.", "code": "EMAIL_EXISTS"}), 409
+            if "email not confirmed" in lowered:
                 return (
                     jsonify(
                         {
-                            "error": "Database tables are not initialized in Supabase yet. Please run schema.sql in the Supabase SQL Editor.",
+                            "error": "Email not yet confirmed. Please check your inbox for the verification link "
+                            "(or disable 'Confirm email' in Supabase Auth > Providers > Email).",
+                            "code": "EMAIL_NOT_CONFIRMED",
+                        }
+                    ),
+                    403,
+                )
+            if "invalid login credentials" in lowered:
+                return jsonify({"error": "Invalid email or password.", "code": "INVALID_CREDENTIALS"}), 401
+            status = getattr(exc, "status", 400) or 400
+            return jsonify({"error": msg, "code": "AUTH_ERROR"}), int(status) if 400 <= int(status) < 600 else 400
+        except StorageException as exc:
+            msg = str(exc)
+            if "Bucket not found" in msg:
+                return (
+                    jsonify(
+                        {
+                            "error": "Storage bucket 'document-attachments' was not found. Please run the updated schema.sql in Supabase SQL Editor.",
+                            "code": "STORAGE_BUCKET_MISSING",
+                        }
+                    ),
+                    503,
+                )
+            return jsonify({"error": f"Supabase Storage error: {msg}", "code": "STORAGE_ERROR"}), 502
+        except APIError as exc:
+            pg_code = getattr(exc, "code", None) or ""
+            msg = getattr(exc, "message", None) or str(exc)
+            if pg_code == "PGRST205" or "Could not find the table" in msg or "Could not find the" in msg:
+                return (
+                    jsonify(
+                        {
+                            "error": "Database schema is missing or outdated in Supabase. Please run the updated schema.sql in the Supabase SQL Editor.",
                             "code": "SCHEMA_NOT_INITIALIZED",
                             "details": msg,
                         }
@@ -203,14 +342,14 @@ def handle_api_error(fn: Callable[..., Any]) -> Callable[..., Any]:
                 return (
                     jsonify(
                         {
-                            "error": "Referenced office or contact record was not found.",
+                            "error": "Referenced office, contact, or user profile record was not found.",
                             "code": "INVALID_REFERENCE",
                             "details": msg,
                         }
                     ),
                     400,
                 )
-            if pg_code == "23514" or pg_code == "22P02":
+            if pg_code in ("23514", "22P02"):
                 return (
                     jsonify(
                         {
@@ -247,6 +386,83 @@ def handle_api_error(fn: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
+# -----------------------------------------------------------------------------
+# AUTHENTICATION & ROLE-BASED DECORATORS
+# -----------------------------------------------------------------------------
+def get_current_user() -> dict[str, Any] | None:
+    user_id = session.get("user_id")
+    role = session.get("role")
+    if not user_id or role not in VALID_ROLES:
+        return None
+    return {
+        "id": user_id,
+        "role": role,
+        "full_name": session.get("full_name") or "",
+        "email": session.get("email") or "",
+        "student_id_no": session.get("student_id_no"),
+        "program_or_department": session.get("program_or_department"),
+        "year_level": session.get("year_level"),
+        "designation": session.get("designation"),
+        "office_id": session.get("office_id"),
+        "office_code": session.get("office_code"),
+        "office_name": session.get("office_name"),
+    }
+
+
+def _populate_session_from_profile(profile: dict[str, Any], auth_session: Any = None) -> dict[str, Any]:
+    office = profile.get("office") or {}
+    session["user_id"] = profile["id"]
+    session["role"] = profile["role"]
+    session["full_name"] = profile.get("full_name")
+    session["email"] = profile.get("email")
+    session["student_id_no"] = profile.get("student_id_no")
+    session["program_or_department"] = profile.get("program_or_department")
+    session["year_level"] = profile.get("year_level")
+    session["designation"] = profile.get("designation")
+    session["office_id"] = profile.get("office_id")
+    session["office_code"] = office.get("code")
+    session["office_name"] = office.get("name")
+    if auth_session is not None:
+        session["access_token"] = getattr(auth_session, "access_token", None)
+        session["refresh_token"] = getattr(auth_session, "refresh_token", None)
+    return get_current_user() or {}
+
+
+def login_required(fn: Callable[..., Any]) -> Callable[..., Any]:
+    @wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        if not get_current_user():
+            if request.path.startswith("/api/"):
+                return jsonify({"error": "Authentication required. Please log in.", "code": "UNAUTHORIZED"}), 401
+            return redirect(url_for("login_page"))
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
+def role_required(*allowed_roles: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(fn)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            user = get_current_user()
+            if not user:
+                if request.path.startswith("/api/"):
+                    return jsonify({"error": "Authentication required. Please log in.", "code": "UNAUTHORIZED"}), 401
+                return redirect(url_for("login_page"))
+            if user["role"] not in allowed_roles:
+                if request.path.startswith("/api/"):
+                    return jsonify({"error": "You do not have permission to access this resource.", "code": "FORBIDDEN"}), 403
+                return redirect(url_for("student_portal" if user["role"] == "student" else "staff_portal"))
+            return fn(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
+
+
+# -----------------------------------------------------------------------------
+# INPUT VALIDATION & HELPERS
+# -----------------------------------------------------------------------------
 def clean_str(val: Any) -> str | None:
     if val is None:
         return None
@@ -301,6 +517,21 @@ def parse_iso_datetime(val: Any, default_now: bool = True) -> str | None:
     return dt.isoformat()
 
 
+def get_request_payload() -> dict[str, Any]:
+    """Support both JSON and multipart/form-data request bodies seamlessly."""
+    if request.is_json:
+        data = request.get_json(silent=True)
+        if data is None or not isinstance(data, dict):
+            raise ValidationError("Request body must be a valid JSON object.")
+        return data
+    if request.form:
+        return request.form.to_dict()
+    data = request.get_json(silent=True)
+    if isinstance(data, dict):
+        return data
+    raise ValidationError("Request body must be JSON or form data.")
+
+
 def get_json_body() -> dict[str, Any]:
     data = request.get_json(silent=True)
     if data is None or not isinstance(data, dict):
@@ -308,11 +539,11 @@ def get_json_body() -> dict[str, Any]:
     return data
 
 
-def generate_reference_no(client: Client) -> str:
-    """Generate a unique EVSU-OC-YYYY-MMDD-HHMMSS reference number."""
+def generate_reference_no(client: Client, prefix: str = "EVSU-OC") -> str:
+    """Generate a unique <PREFIX>-YYYY-MMDD-HHMMSS reference number."""
     base_dt = datetime.now(PH_TZ)
     for offset_sec in range(10):
-        candidate = (base_dt + timedelta(seconds=offset_sec)).strftime("EVSU-OC-%Y-%m%d-%H%M%S")
+        candidate = (base_dt + timedelta(seconds=offset_sec)).strftime(f"{prefix}-%Y-%m%d-%H%M%S")
         existing = (
             client.table("documents")
             .select("id")
@@ -322,7 +553,7 @@ def generate_reference_no(client: Client) -> str:
         )
         if not existing.data:
             return candidate
-    return f"{base_dt.strftime('EVSU-OC-%Y-%m%d-%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
+    return f"{base_dt.strftime(f'{prefix}-%Y-%m%d-%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
 
 
 def sort_offices(offices: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -332,9 +563,18 @@ def sort_offices(offices: list[dict[str, Any]]) -> list[dict[str, Any]]:
     )
 
 
+def fetch_enriched_profile(client: Client, profile_id: str) -> dict[str, Any] | None:
+    resp = client.table("profiles").select(PROFILES_SELECT).eq("id", profile_id).limit(1).execute()
+    return resp.data[0] if resp.data else None
+
+
 def fetch_enriched_document(client: Client, doc_id: str) -> dict[str, Any] | None:
     resp = client.table("documents").select(DOCUMENTS_SELECT).eq("id", doc_id).limit(1).execute()
-    return resp.data[0] if resp.data else None
+    if not resp.data:
+        return None
+    doc = resp.data[0]
+    doc["attachments"] = sorted(doc.get("attachments") or [], key=lambda a: a.get("created_at") or "")
+    return doc
 
 
 def fetch_enriched_contact(client: Client, contact_id: str) -> dict[str, Any] | None:
@@ -364,18 +604,157 @@ def matches_search(record: dict[str, Any], query: str, fields: list[str]) -> boo
 
 
 # -----------------------------------------------------------------------------
-# WEB FRONTEND & DIAGNOSTICS
+# SUPABASE STORAGE ATTACHMENT HELPERS
+# -----------------------------------------------------------------------------
+def prepare_uploaded_files(file_list: list[Any]) -> list[dict[str, Any]]:
+    """Validate extensions and 10 MB per-file limits before uploading to Storage."""
+    prepared: list[dict[str, Any]] = []
+    for storage_file in file_list:
+        if not storage_file or not getattr(storage_file, "filename", None):
+            continue
+        original_name = os.path.basename(storage_file.filename).strip()
+        if not original_name:
+            continue
+
+        ext = os.path.splitext(original_name)[1].lower()
+        if ext not in ALLOWED_ATTACHMENT_EXTENSIONS:
+            raise ValidationError(
+                f"File '{original_name}' has unsupported extension '{ext or 'none'}'. "
+                f"Allowed: {', '.join(sorted(ALLOWED_ATTACHMENT_EXTENSIONS))}."
+            )
+
+        file_bytes = storage_file.read()
+        if not file_bytes:
+            raise ValidationError(f"File '{original_name}' is empty.")
+        if len(file_bytes) > MAX_FILE_SIZE_BYTES:
+            raise ValidationError(f"File '{original_name}' exceeds the 10 MB maximum file size.")
+
+        safe_name = secure_filename(original_name) or f"attachment{ext}"
+        mime_type = (
+            getattr(storage_file, "mimetype", None)
+            or mimetypes.guess_type(original_name)[0]
+            or "application/octet-stream"
+        )
+        prepared.append(
+            {
+                "original_name": original_name,
+                "safe_name": safe_name,
+                "bytes": file_bytes,
+                "size": len(file_bytes),
+                "mime_type": mime_type,
+            }
+        )
+    return prepared
+
+
+def upload_prepared_attachments(
+    client: Client,
+    doc_id: str,
+    uploaded_by_id: str | None,
+    prepared_files: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Upload validated files to Supabase Storage and record metadata in document_attachments."""
+    if not prepared_files:
+        return []
+
+    created_records: list[dict[str, Any]] = []
+    uploaded_paths: list[str] = []
+    stamp = datetime.now(PH_TZ).strftime("%Y%m%d%H%M%S")
+
+    try:
+        for item in prepared_files:
+            storage_path = f"{doc_id}/{stamp}_{uuid.uuid4().hex[:6]}_{item['safe_name']}"
+            client.storage.from_(STORAGE_BUCKET).upload(
+                path=storage_path,
+                file=item["bytes"],
+                file_options={"content-type": item["mime_type"], "upsert": "true"},
+            )
+            uploaded_paths.append(storage_path)
+
+            public_url = client.storage.from_(STORAGE_BUCKET).get_public_url(storage_path)
+            meta_payload = {
+                "document_id": doc_id,
+                "uploaded_by_id": uploaded_by_id,
+                "file_name": item["original_name"],
+                "storage_path": storage_path,
+                "public_url": public_url,
+                "mime_type": item["mime_type"],
+                "file_size_bytes": item["size"],
+            }
+            att_resp = client.table("document_attachments").insert(meta_payload).execute()
+            if att_resp.data:
+                created_records.append(att_resp.data[0])
+    except Exception:
+        if uploaded_paths:
+            try:
+                client.storage.from_(STORAGE_BUCKET).remove(uploaded_paths)
+            except Exception:
+                pass
+        raise
+
+    return created_records
+
+
+def remove_storage_objects(client: Client, attachments: list[dict[str, Any]]) -> None:
+    paths = [a.get("storage_path") for a in attachments if a.get("storage_path")]
+    if paths:
+        try:
+            client.storage.from_(STORAGE_BUCKET).remove(paths)
+        except Exception:
+            pass
+
+
+# -----------------------------------------------------------------------------
+# PAGE ROUTES (DUAL-PORTAL & UNIFIED LOGIN)
 # -----------------------------------------------------------------------------
 @app.route("/")
-def index() -> str:
-    return render_template("index.html")
+def index() -> Any:
+    user = get_current_user()
+    if not user:
+        return redirect(url_for("login_page"))
+    if user["role"] == "student":
+        return redirect(url_for("student_portal"))
+    return redirect(url_for("staff_portal"))
 
 
+@app.route("/login")
+def login_page() -> Any:
+    user = get_current_user()
+    if user:
+        return redirect(url_for("student_portal" if user["role"] == "student" else "staff_portal"))
+    return render_template("login.html")
+
+
+@app.route("/logout")
+def logout_page() -> Any:
+    session.clear()
+    return redirect(url_for("login_page"))
+
+
+@app.route("/student")
+@login_required
+@role_required("student")
+def student_portal() -> str:
+    return render_template("student_dashboard.html", current_user=get_current_user())
+
+
+@app.route("/staff")
+@login_required
+@role_required("staff")
+def staff_portal() -> str:
+    return render_template("staff_dashboard.html", current_user=get_current_user())
+
+
+# -----------------------------------------------------------------------------
+# HEALTH & DIAGNOSTICS
+# -----------------------------------------------------------------------------
 @app.route("/api/health", methods=["GET"])
 def health_check() -> Any:
     try:
-        client = get_supabase()
+        client = get_base_supabase() if "_base_supabase_client" in globals() else get_supabase(use_user_token=False)
         resp = client.table("offices").select("id", count="exact").limit(1).execute()
+        client.table("profiles").select("id").limit(1).execute()
+        client.table("document_attachments").select("id").limit(1).execute()
         return jsonify(
             {
                 "ok": True,
@@ -396,7 +775,8 @@ def health_check() -> Any:
                 "schema_ready": False,
                 "code": "SCHEMA_NOT_INITIALIZED" if pg_code == "PGRST205" else (pg_code or "SUPABASE_API_ERROR"),
                 "error": (
-                    "Supabase connected, but DTMS tables were not found. Run schema.sql in your Supabase SQL Editor."
+                    "Supabase connected, but upgraded tables (profiles / document_attachments) were not found. "
+                    "Run the updated schema.sql in your Supabase SQL Editor."
                     if pg_code == "PGRST205"
                     else msg
                 ),
@@ -406,21 +786,471 @@ def health_check() -> Any:
         return jsonify({"ok": False, "configured": True, "schema_ready": False, "code": "CONNECTION_ERROR", "error": str(exc)}), 200
 
 
+def get_base_supabase() -> Client:
+    return get_supabase(use_user_token=False)
+
+
 # -----------------------------------------------------------------------------
-# DASHBOARD KPI SUMMARY
+# SUPABASE AUTH ENDPOINTS (REGISTER, LOGIN, LOGOUT, ME)
+# -----------------------------------------------------------------------------
+@app.route("/api/auth/register", methods=["POST"])
+@handle_api_error
+def auth_register() -> Any:
+    data = get_json_body()
+    role = (clean_str(data.get("role")) or "").lower()
+    if role not in VALID_ROLES:
+        raise ValidationError("Role must be either 'student' or 'staff'.")
+
+    full_name = clean_str(data.get("full_name"))
+    email = (clean_str(data.get("email")) or "").lower()
+    password = data.get("password") or ""
+
+    if not full_name:
+        raise ValidationError("Full name is required.")
+    if not email or "@" not in email:
+        raise ValidationError("A valid email address is required.")
+    if len(str(password)) < 6:
+        raise ValidationError("Password must be at least 6 characters long.")
+
+    student_id_no = clean_str(data.get("student_id_no"))
+    program_or_department = clean_str(data.get("program_or_department"))
+    year_level = clean_str(data.get("year_level"))
+    designation = clean_str(data.get("designation"))
+    office_id = clean_uuid(data.get("office_id"), "office_id")
+
+    if role == "student":
+        if not student_id_no:
+            raise ValidationError("EVSU Student ID Number is required for student registration.")
+        if not program_or_department:
+            raise ValidationError("Academic Program / Department is required for student registration.")
+        designation = None
+    else:
+        if not office_id:
+            raise ValidationError("Assigned EVSU-OC Office is required for office staff registration.")
+        if not designation:
+            raise ValidationError("Staff designation / position is required.")
+        student_id_no = None
+        year_level = None
+
+    auth_client = create_stateless_client()
+    auth_resp = auth_client.auth.sign_up(
+        {
+            "email": email,
+            "password": str(password),
+            "options": {
+                "data": {
+                    "role": role,
+                    "full_name": full_name,
+                }
+            },
+        }
+    )
+
+    if not auth_resp or not auth_resp.user:
+        raise AppError("Failed to create Supabase Auth user.", status_code=400, code="SIGNUP_FAILED")
+
+    user_id = auth_resp.user.id
+    auth_session = auth_resp.session
+    db_client = (
+        create_stateless_client(access_token=auth_session.access_token)
+        if auth_session and getattr(auth_session, "access_token", None)
+        else get_base_supabase()
+    )
+
+    profile_payload = {
+        "id": user_id,
+        "role": role,
+        "full_name": full_name,
+        "email": email,
+        "student_id_no": student_id_no,
+        "program_or_department": program_or_department,
+        "year_level": year_level,
+        "designation": designation,
+        "office_id": office_id,
+    }
+    db_client.table("profiles").upsert(profile_payload, on_conflict="id").execute()
+    profile = fetch_enriched_profile(db_client, user_id) or profile_payload
+
+    if auth_session and getattr(auth_session, "access_token", None):
+        session_user = _populate_session_from_profile(profile, auth_session)
+        return (
+            jsonify(
+                {
+                    "user": session_user,
+                    "logged_in": True,
+                    "redirect_url": url_for("student_portal" if role == "student" else "staff_portal"),
+                    "message": "Registration successful. Redirecting to your portal...",
+                }
+            ),
+            201,
+        )
+
+    return (
+        jsonify(
+            {
+                "user": profile,
+                "logged_in": False,
+                "requires_email_confirmation": True,
+                "message": "Account registered! Please confirm your email address before logging in.",
+            }
+        ),
+        201,
+    )
+
+
+@app.route("/api/auth/login", methods=["POST"])
+@handle_api_error
+def auth_login() -> Any:
+    data = get_json_body()
+    email = (clean_str(data.get("email")) or "").lower()
+    password = data.get("password") or ""
+    expected_role = clean_str(data.get("expected_role"))
+
+    if not email or not password:
+        raise ValidationError("Email and password are required.")
+
+    auth_client = create_stateless_client()
+    auth_resp = auth_client.auth.sign_in_with_password({"email": email, "password": str(password)})
+    if not auth_resp or not auth_resp.user or not auth_resp.session:
+        raise AppError("Invalid email or password.", status_code=401, code="INVALID_CREDENTIALS")
+
+    db_client = create_stateless_client(access_token=auth_resp.session.access_token)
+    profile = fetch_enriched_profile(db_client, auth_resp.user.id)
+    if not profile:
+        raise AppError(
+            "Your authentication account has no DTMS profile yet. Please register via the Sign Up tab.",
+            status_code=404,
+            code="PROFILE_NOT_FOUND",
+        )
+
+    if expected_role and expected_role in VALID_ROLES and profile["role"] != expected_role:
+        actual_label = "Office Staff" if profile["role"] == "staff" else "Student"
+        raise AppError(
+            f"This account is registered as {actual_label}. Please use the {actual_label} Login tab.",
+            status_code=403,
+            code="ROLE_MISMATCH",
+        )
+
+    session_user = _populate_session_from_profile(profile, auth_resp.session)
+    redirect_url = url_for("student_portal" if profile["role"] == "student" else "staff_portal")
+    return jsonify({"user": session_user, "redirect_url": redirect_url, "message": "Login successful."})
+
+
+@app.route("/api/auth/logout", methods=["POST"])
+def auth_logout() -> Any:
+    session.clear()
+    return jsonify({"message": "Logged out successfully.", "redirect_url": url_for("login_page")})
+
+
+@app.route("/api/auth/me", methods=["GET"])
+@login_required
+@handle_api_error
+def auth_me() -> Any:
+    user = get_current_user()
+    return jsonify({"user": user})
+
+
+# -----------------------------------------------------------------------------
+# OFFICES DIRECTORY (PUBLIC READ FOR REGISTRATION DROPDOWNS & PORTALS)
+# -----------------------------------------------------------------------------
+@app.route("/api/offices", methods=["GET"])
+@handle_api_error
+def list_offices() -> Any:
+    client = get_base_supabase()
+    query = client.table("offices").select("*")
+
+    category = clean_str(request.args.get("category"))
+    if category:
+        query = query.eq("category", category)
+
+    resp = query.limit(500).execute()
+    offices = sort_offices(resp.data or [])
+
+    search = clean_str(request.args.get("search"))
+    if search:
+        offices = [o for o in offices if matches_search(o, search, ["code", "name", "category"])]
+
+    return jsonify({"offices": offices, "count": len(offices)})
+
+
+# -----------------------------------------------------------------------------
+# STUDENT PORTAL ENDPOINTS
+# -----------------------------------------------------------------------------
+@app.route("/api/student/documents", methods=["GET"])
+@login_required
+@role_required("student")
+@handle_api_error
+def list_student_documents() -> Any:
+    user = get_current_user()
+    assert user is not None
+    client = get_supabase()
+
+    resp = (
+        client.table("documents")
+        .select(DOCUMENTS_SELECT)
+        .eq("submitted_by_profile_id", user["id"])
+        .order("date_received_or_sent", desc=True)
+        .order("created_at", desc=True)
+        .limit(1000)
+        .execute()
+    )
+    all_docs = resp.data or []
+    for doc in all_docs:
+        doc["attachments"] = sorted(doc.get("attachments") or [], key=lambda a: a.get("created_at") or "")
+
+    status_counts = {s: 0 for s in VALID_STATUSES}
+    for doc in all_docs:
+        st = doc.get("status")
+        if st in status_counts:
+            status_counts[st] += 1
+
+    summary = {
+        "total_submitted": len(all_docs),
+        "in_progress": sum(status_counts[s] for s in STUDENT_IN_PROGRESS_STATUSES),
+        "completed": status_counts["Completed"],
+        "returned": status_counts["Returned"],
+        "status_counts": status_counts,
+    }
+
+    filtered = all_docs
+    status_filter = clean_str(request.args.get("status"))
+    if status_filter:
+        if status_filter == "IN_PROGRESS":
+            filtered = [d for d in filtered if d.get("status") in STUDENT_IN_PROGRESS_STATUSES]
+        elif status_filter in VALID_STATUSES:
+            filtered = [d for d in filtered if d.get("status") == status_filter]
+        else:
+            raise ValidationError(f"Invalid status filter: '{status_filter}'.")
+
+    search = clean_str(request.args.get("search"))
+    if search:
+        filtered = [
+            d
+            for d in filtered
+            if matches_search(
+                d,
+                search,
+                [
+                    "reference_no",
+                    "subject",
+                    "description",
+                    "document_type",
+                    "status",
+                    "originating_office.code",
+                    "originating_office.name",
+                    "current_office.code",
+                    "current_office.name",
+                ],
+            )
+        ]
+
+    return jsonify({"documents": filtered, "count": len(filtered), "summary": summary})
+
+
+@app.route("/api/student/documents", methods=["POST"])
+@login_required
+@role_required("student")
+@handle_api_error
+def create_student_document() -> Any:
+    user = get_current_user()
+    assert user is not None
+    data = get_request_payload()
+    client = get_supabase()
+
+    subject = clean_str(data.get("subject"))
+    if not subject:
+        raise ValidationError("Document subject / title is required.")
+
+    target_office_id = clean_uuid(
+        data.get("target_office_id") or data.get("current_office_id"),
+        "target_office_id",
+    )
+    if not target_office_id:
+        raise ValidationError("Please select the target EVSU-OC receiving office.")
+
+    document_type = clean_str(data.get("document_type")) or "Request Letter"
+    if document_type not in VALID_DOCUMENT_TYPES:
+        raise ValidationError(f"Invalid document type: '{document_type}'.")
+
+    description = clean_str(data.get("description"))
+    files = request.files.getlist("attachments") if request.files else []
+    prepared_files = prepare_uploaded_files(files)
+
+    reference_no = generate_reference_no(client, prefix="EVSU-STU")
+    now_iso = datetime.now(PH_TZ).isoformat()
+
+    doc_payload = {
+        "reference_no": reference_no,
+        "direction": "Incoming",
+        "document_type": document_type,
+        "subject": subject,
+        "description": description,
+        "originating_office_id": target_office_id,
+        "current_office_id": target_office_id,
+        "submitted_by_profile_id": user["id"],
+        "submission_source": "Student",
+        "status": "Pending",
+        "date_received_or_sent": now_iso,
+    }
+
+    doc_resp = client.table("documents").insert(doc_payload).execute()
+    if not doc_resp.data:
+        raise AppError("Failed to submit document.", status_code=500, code="INSERT_FAILED")
+
+    new_doc_id = doc_resp.data[0]["id"]
+    uploaded_attachments: list[dict[str, Any]] = []
+
+    try:
+        uploaded_attachments = upload_prepared_attachments(client, new_doc_id, user["id"], prepared_files)
+        student_tag = f" ({user['student_id_no']})" if user.get("student_id_no") else ""
+        initial_remarks = (
+            description
+            or f"Submitted via Student Portal by {user['full_name']}{student_tag}."
+        )
+        tx_payload = {
+            "document_id": new_doc_id,
+            "action_type": "Submitted by Student",
+            "from_office_id": None,
+            "to_office_id": target_office_id,
+            "status_after": "Pending",
+            "handled_by_profile_id": user["id"],
+            "transaction_date": now_iso,
+            "remarks": initial_remarks,
+        }
+        tx_resp = client.table("document_transactions").insert(tx_payload).execute()
+    except Exception:
+        remove_storage_objects(client, uploaded_attachments)
+        client.table("documents").delete().eq("id", new_doc_id).execute()
+        raise
+
+    enriched_doc = fetch_enriched_document(client, new_doc_id) or doc_resp.data[0]
+    enriched_tx = (
+        fetch_enriched_transaction(client, tx_resp.data[0]["id"])
+        if tx_resp.data
+        else None
+    )
+
+    return (
+        jsonify(
+            {
+                "document": enriched_doc,
+                "transaction": enriched_tx,
+                "attachments": enriched_doc.get("attachments", uploaded_attachments),
+                "message": "Document submitted successfully!",
+            }
+        ),
+        201,
+    )
+
+
+@app.route("/api/student/documents/<doc_id>/transactions", methods=["GET"])
+@login_required
+@role_required("student")
+@handle_api_error
+def get_student_document_transactions(doc_id: str) -> Any:
+    return get_document_transactions(doc_id)
+
+
+# -----------------------------------------------------------------------------
+# SHARED ATTACHMENT ENDPOINTS (STAFF OR OWNING STUDENT)
+# -----------------------------------------------------------------------------
+@app.route("/api/documents/<doc_id>/attachments", methods=["POST"])
+@login_required
+@handle_api_error
+def upload_document_attachments(doc_id: str) -> Any:
+    valid_id = require_uuid(doc_id, "document_id")
+    user = get_current_user()
+    assert user is not None
+    client = get_supabase()
+
+    doc = fetch_enriched_document(client, valid_id)
+    if not doc:
+        raise NotFoundError("Document not found.")
+
+    if user["role"] == "student" and doc.get("submitted_by_profile_id") != user["id"]:
+        raise AppError("You can only upload attachments to your own submissions.", status_code=403, code="FORBIDDEN")
+
+    files = request.files.getlist("attachments") or request.files.getlist("file")
+    prepared = prepare_uploaded_files(files)
+    if not prepared:
+        raise ValidationError("Please select at least one valid file to upload.")
+
+    created = upload_prepared_attachments(client, valid_id, user["id"], prepared)
+    enriched_doc = fetch_enriched_document(client, valid_id)
+    return (
+        jsonify(
+            {
+                "attachments": created,
+                "document": enriched_doc,
+                "message": f"Uploaded {len(created)} attachment(s).",
+            }
+        ),
+        201,
+    )
+
+
+@app.route("/api/documents/<doc_id>/attachments/<att_id>", methods=["DELETE"])
+@login_required
+@handle_api_error
+def delete_document_attachment(doc_id: str, att_id: str) -> Any:
+    valid_doc_id = require_uuid(doc_id, "document_id")
+    valid_att_id = require_uuid(att_id, "attachment_id")
+    user = get_current_user()
+    assert user is not None
+    client = get_supabase()
+
+    doc = fetch_enriched_document(client, valid_doc_id)
+    if not doc:
+        raise NotFoundError("Document not found.")
+    if user["role"] == "student" and doc.get("submitted_by_profile_id") != user["id"]:
+        raise AppError("You can only delete attachments on your own submissions.", status_code=403, code="FORBIDDEN")
+
+    resp = (
+        client.table("document_attachments")
+        .delete()
+        .eq("id", valid_att_id)
+        .eq("document_id", valid_doc_id)
+        .execute()
+    )
+    if not resp.data:
+        raise NotFoundError("Attachment not found.")
+
+    remove_storage_objects(client, resp.data)
+    return jsonify({"message": "Attachment deleted.", "id": valid_att_id})
+
+
+# -----------------------------------------------------------------------------
+# STAFF DASHBOARD KPI SUMMARY
 # -----------------------------------------------------------------------------
 @app.route("/api/dashboard", methods=["GET"])
+@login_required
+@role_required("staff")
 @handle_api_error
 def get_dashboard() -> Any:
+    user = get_current_user()
+    assert user is not None
     client = get_supabase()
 
     docs_resp = (
         client.table("documents")
-        .select("id, status, direction, current_office_id, updated_at")
+        .select("id, status, direction, submission_source, current_office_id, updated_at")
         .limit(5000)
         .execute()
     )
-    docs = docs_resp.data or []
+    all_docs = docs_resp.data or []
+
+    my_office_only = parse_bool(request.args.get("my_office"), default=False)
+    filter_office_id = clean_uuid(request.args.get("office_id"), "office_id")
+    if my_office_only and user.get("office_id"):
+        filter_office_id = user["office_id"]
+
+    filter_source = clean_str(request.args.get("submission_source"))
+
+    scoped_docs = all_docs
+    if filter_office_id:
+        scoped_docs = [d for d in scoped_docs if d.get("current_office_id") == filter_office_id]
+    if filter_source in VALID_SUBMISSION_SOURCES:
+        scoped_docs = [d for d in scoped_docs if (d.get("submission_source") or "Office") == filter_source]
 
     offices_resp = client.table("offices").select("id, code, name, category").limit(500).execute()
     offices = sort_offices(offices_resp.data or [])
@@ -441,19 +1271,31 @@ def get_dashboard() -> Any:
     direction_counts = {direction: 0 for direction in VALID_DIRECTIONS}
     office_active_map: dict[str, int] = {}
     office_total_map: dict[str, int] = {}
+    student_submissions_count = 0
 
-    for doc in docs:
+    for doc in scoped_docs:
         st = doc.get("status")
         if st in status_counts:
             status_counts[st] += 1
         direction = doc.get("direction")
         if direction in direction_counts:
             direction_counts[direction] += 1
+        if (doc.get("submission_source") or "Office") == "Student":
+            student_submissions_count += 1
+
+    my_office_total = 0
+    my_office_action_needed = 0
+    for doc in all_docs:
         oid = doc.get("current_office_id")
+        st = doc.get("status")
         if oid:
             office_total_map[oid] = office_total_map.get(oid, 0) + 1
             if st in ACTION_NEEDED_STATUSES:
                 office_active_map[oid] = office_active_map.get(oid, 0) + 1
+        if user.get("office_id") and oid == user["office_id"]:
+            my_office_total += 1
+            if st in ACTION_NEEDED_STATUSES:
+                my_office_action_needed += 1
 
     action_needed = sum(status_counts[s] for s in ACTION_NEEDED_STATUSES)
     staff_count = sum(1 for c in contacts_list if c.get("is_staff"))
@@ -472,8 +1314,12 @@ def get_dashboard() -> Any:
 
     return jsonify(
         {
-            "total_documents": len(docs),
+            "total_documents": len(scoped_docs),
+            "campus_total_documents": len(all_docs),
             "action_needed": action_needed,
+            "student_submissions_count": student_submissions_count,
+            "my_office_total": my_office_total,
+            "my_office_action_needed": my_office_action_needed,
             "status_counts": status_counts,
             "direction_counts": direction_counts,
             "total_offices": len(offices),
@@ -488,32 +1334,11 @@ def get_dashboard() -> Any:
 
 
 # -----------------------------------------------------------------------------
-# OFFICES DIRECTORY (READ)
-# -----------------------------------------------------------------------------
-@app.route("/api/offices", methods=["GET"])
-@handle_api_error
-def list_offices() -> Any:
-    client = get_supabase()
-    query = client.table("offices").select("*")
-
-    category = clean_str(request.args.get("category"))
-    if category:
-        query = query.eq("category", category)
-
-    resp = query.limit(500).execute()
-    offices = sort_offices(resp.data or [])
-
-    search = clean_str(request.args.get("search"))
-    if search:
-        offices = [o for o in offices if matches_search(o, search, ["code", "name", "category"])]
-
-    return jsonify({"offices": offices, "count": len(offices)})
-
-
-# -----------------------------------------------------------------------------
-# CONTACTS & STAFF DIRECTORY (CRUD)
+# CONTACTS & STAFF DIRECTORY (STAFF CRUD)
 # -----------------------------------------------------------------------------
 @app.route("/api/contacts", methods=["GET"])
+@login_required
+@role_required("staff")
 @handle_api_error
 def list_contacts() -> Any:
     client = get_supabase()
@@ -554,6 +1379,8 @@ def list_contacts() -> Any:
 
 
 @app.route("/api/contacts", methods=["POST"])
+@login_required
+@role_required("staff")
 @handle_api_error
 def create_contact() -> Any:
     data = get_json_body()
@@ -584,6 +1411,8 @@ def create_contact() -> Any:
 
 
 @app.route("/api/contacts/<contact_id>", methods=["PUT"])
+@login_required
+@role_required("staff")
 @handle_api_error
 def update_contact(contact_id: str) -> Any:
     valid_id = require_uuid(contact_id, "contact_id")
@@ -623,6 +1452,8 @@ def update_contact(contact_id: str) -> Any:
 
 
 @app.route("/api/contacts/<contact_id>", methods=["DELETE"])
+@login_required
+@role_required("staff")
 @handle_api_error
 def delete_contact(contact_id: str) -> Any:
     valid_id = require_uuid(contact_id, "contact_id")
@@ -636,11 +1467,15 @@ def delete_contact(contact_id: str) -> Any:
 
 
 # -----------------------------------------------------------------------------
-# DOCUMENTS REGISTRY & MONITORING (CRUD + SEARCH/FILTERS)
+# STAFF DOCUMENTS REGISTRY & MONITORING (CRUD + ATTACHMENTS + FILTERS)
 # -----------------------------------------------------------------------------
 @app.route("/api/documents", methods=["GET"])
+@login_required
+@role_required("staff")
 @handle_api_error
 def list_documents() -> Any:
+    user = get_current_user()
+    assert user is not None
     client = get_supabase()
     query = client.table("documents").select(DOCUMENTS_SELECT)
 
@@ -669,7 +1504,17 @@ def list_documents() -> Any:
             raise ValidationError(f"Invalid document_type filter: '{document_type}'.")
         query = query.eq("document_type", document_type)
 
+    submission_source = clean_str(request.args.get("submission_source"))
+    if submission_source:
+        if submission_source not in VALID_SUBMISSION_SOURCES:
+            raise ValidationError(f"Invalid submission_source filter: '{submission_source}'.")
+        query = query.eq("submission_source", submission_source)
+
+    my_office = parse_bool(request.args.get("my_office"), default=False)
     office_id = clean_uuid(request.args.get("office_id"), "office_id")
+    if my_office and user.get("office_id"):
+        office_id = user["office_id"]
+
     office_scope = clean_str(request.args.get("office_scope")) or "current"
     if office_id:
         if office_scope == "originating":
@@ -686,6 +1531,8 @@ def list_documents() -> Any:
         .execute()
     )
     documents = resp.data or []
+    for doc in documents:
+        doc["attachments"] = sorted(doc.get("attachments") or [], key=lambda a: a.get("created_at") or "")
 
     search = clean_str(request.args.get("search"))
     if search:
@@ -702,8 +1549,12 @@ def list_documents() -> Any:
                     "document_type",
                     "direction",
                     "status",
+                    "submission_source",
                     "sender.full_name",
                     "sender.external_organization",
+                    "submitted_by.full_name",
+                    "submitted_by.student_id_no",
+                    "submitted_by.program_or_department",
                     "recipient.full_name",
                     "assigned_personnel.full_name",
                     "originating_office.code",
@@ -718,20 +1569,29 @@ def list_documents() -> Any:
 
 
 @app.route("/api/documents/<doc_id>", methods=["GET"])
+@login_required
 @handle_api_error
 def get_document(doc_id: str) -> Any:
     valid_id = require_uuid(doc_id, "document_id")
+    user = get_current_user()
+    assert user is not None
     client = get_supabase()
     doc = fetch_enriched_document(client, valid_id)
     if not doc:
         raise NotFoundError("Document not found.")
+    if user["role"] == "student" and doc.get("submitted_by_profile_id") != user["id"]:
+        raise AppError("You do not have permission to view this document.", status_code=403, code="FORBIDDEN")
     return jsonify({"document": doc})
 
 
 @app.route("/api/documents", methods=["POST"])
+@login_required
+@role_required("staff")
 @handle_api_error
 def create_document() -> Any:
-    data = get_json_body()
+    user = get_current_user()
+    assert user is not None
+    data = get_request_payload()
     client = get_supabase()
 
     subject = clean_str(data.get("subject"))
@@ -750,13 +1610,20 @@ def create_document() -> Any:
     if status not in VALID_STATUSES:
         raise ValidationError(f"Status must be one of: {', '.join(VALID_STATUSES)}.")
 
+    files = request.files.getlist("attachments") if request.files else []
+    prepared_files = prepare_uploaded_files(files)
+
     reference_no = clean_str(data.get("reference_no")) or generate_reference_no(client)
     description = clean_str(data.get("description"))
 
     sender_id = clean_uuid(data.get("sender_id"), "sender_id")
     recipient_id = clean_uuid(data.get("recipient_id"), "recipient_id")
     originating_office_id = clean_uuid(data.get("originating_office_id"), "originating_office_id")
-    current_office_id = clean_uuid(data.get("current_office_id"), "current_office_id") or originating_office_id
+    current_office_id = (
+        clean_uuid(data.get("current_office_id"), "current_office_id")
+        or originating_office_id
+        or user.get("office_id")
+    )
     assigned_personnel_id = clean_uuid(data.get("assigned_personnel_id"), "assigned_personnel_id")
     handled_by_id = clean_uuid(data.get("handled_by_id"), "handled_by_id")
 
@@ -773,6 +1640,7 @@ def create_document() -> Any:
         "originating_office_id": originating_office_id,
         "current_office_id": current_office_id,
         "assigned_personnel_id": assigned_personnel_id,
+        "submission_source": "Office",
         "status": status,
         "date_received_or_sent": date_received_or_sent,
     }
@@ -782,28 +1650,29 @@ def create_document() -> Any:
         raise AppError("Failed to register document.", status_code=500, code="INSERT_FAILED")
 
     new_doc_id = doc_resp.data[0]["id"]
-
-    # Automatically create initial transaction log entry on registration
-    initial_action = clean_str(data.get("initial_action_type")) or "Document Registered"
-    initial_remarks = (
-        clean_str(data.get("initial_remarks"))
-        or f"Initial {direction.lower()} {document_type.lower()} registration logged in EVSU-OC DTMS."
-    )
-    tx_payload = {
-        "document_id": new_doc_id,
-        "action_type": initial_action,
-        "from_office_id": originating_office_id,
-        "to_office_id": current_office_id,
-        "status_after": status,
-        "handled_by_id": handled_by_id or assigned_personnel_id or recipient_id,
-        "transaction_date": date_received_or_sent,
-        "remarks": initial_remarks,
-    }
+    uploaded_attachments: list[dict[str, Any]] = []
 
     try:
+        uploaded_attachments = upload_prepared_attachments(client, new_doc_id, user["id"], prepared_files)
+        initial_action = clean_str(data.get("initial_action_type")) or "Document Registered"
+        initial_remarks = (
+            clean_str(data.get("initial_remarks"))
+            or f"Initial {direction.lower()} {document_type.lower()} registration logged by {user['full_name']}."
+        )
+        tx_payload = {
+            "document_id": new_doc_id,
+            "action_type": initial_action,
+            "from_office_id": originating_office_id,
+            "to_office_id": current_office_id,
+            "status_after": status,
+            "handled_by_id": handled_by_id or assigned_personnel_id or recipient_id,
+            "handled_by_profile_id": user["id"],
+            "transaction_date": date_received_or_sent,
+            "remarks": initial_remarks,
+        }
         tx_resp = client.table("document_transactions").insert(tx_payload).execute()
     except Exception:
-        # Roll back orphan document if initial transaction creation fails
+        remove_storage_objects(client, uploaded_attachments)
         client.table("documents").delete().eq("id", new_doc_id).execute()
         raise
 
@@ -827,6 +1696,8 @@ def create_document() -> Any:
 
 
 @app.route("/api/documents/<doc_id>", methods=["PUT"])
+@login_required
+@role_required("staff")
 @handle_api_error
 def update_document(doc_id: str) -> Any:
     valid_id = require_uuid(doc_id, "document_id")
@@ -898,25 +1769,36 @@ def update_document(doc_id: str) -> Any:
 
 
 @app.route("/api/documents/<doc_id>", methods=["DELETE"])
+@login_required
+@role_required("staff")
 @handle_api_error
 def delete_document(doc_id: str) -> Any:
     valid_id = require_uuid(doc_id, "document_id")
     client = get_supabase()
 
+    existing = fetch_enriched_document(client, valid_id)
+    if not existing:
+        raise NotFoundError("Document not found.")
+
+    remove_storage_objects(client, existing.get("attachments") or [])
     resp = client.table("documents").delete().eq("id", valid_id).execute()
     if not resp.data:
         raise NotFoundError("Document not found.")
 
-    return jsonify({"message": "Document and its transaction history deleted.", "id": valid_id})
+    return jsonify({"message": "Document, attachments, and transaction history deleted.", "id": valid_id})
 
 
 # -----------------------------------------------------------------------------
-# DOCUMENT ROUTING, RECEIVING & RELEASE CONFIRMATION
+# DOCUMENT ROUTING, RECEIVING & RELEASE CONFIRMATION (AUTO-TAGS STAFF PROFILE)
 # -----------------------------------------------------------------------------
 @app.route("/api/documents/<doc_id>/route", methods=["POST"])
+@login_required
+@role_required("staff")
 @handle_api_error
 def route_document(doc_id: str) -> Any:
     valid_id = require_uuid(doc_id, "document_id")
+    user = get_current_user()
+    assert user is not None
     data = get_json_body()
     client = get_supabase()
 
@@ -966,6 +1848,7 @@ def route_document(doc_id: str) -> Any:
         "to_office_id": to_office_id,
         "status_after": status_after,
         "handled_by_id": handled_by_id,
+        "handled_by_profile_id": user["id"],
         "transaction_date": transaction_date,
         "remarks": remarks,
     }
@@ -973,7 +1856,6 @@ def route_document(doc_id: str) -> Any:
     try:
         tx_resp = client.table("document_transactions").insert(tx_payload).execute()
     except Exception:
-        # Restore previous document state if transaction insert fails
         client.table("documents").update(prev_doc_state).eq("id", valid_id).execute()
         raise
 
@@ -1000,14 +1882,20 @@ def route_document(doc_id: str) -> Any:
 # TRANSACTION HISTORY (PER-DOCUMENT TIMELINE & CAMPUS-WIDE AUDIT LOG)
 # -----------------------------------------------------------------------------
 @app.route("/api/documents/<doc_id>/transactions", methods=["GET"])
+@login_required
 @handle_api_error
 def get_document_transactions(doc_id: str) -> Any:
     valid_id = require_uuid(doc_id, "document_id")
+    user = get_current_user()
+    assert user is not None
     client = get_supabase()
 
     doc = fetch_enriched_document(client, valid_id)
     if not doc:
         raise NotFoundError("Document not found.")
+
+    if user["role"] == "student" and doc.get("submitted_by_profile_id") != user["id"]:
+        raise AppError("You can only view the timeline of your own submissions.", status_code=403, code="FORBIDDEN")
 
     order_dir = (clean_str(request.args.get("order")) or "asc").lower()
     is_desc = order_dir == "desc"
@@ -1026,6 +1914,8 @@ def get_document_transactions(doc_id: str) -> Any:
 
 
 @app.route("/api/transactions", methods=["GET"])
+@login_required
+@role_required("staff")
 @handle_api_error
 def list_transactions() -> Any:
     client = get_supabase()
@@ -1068,6 +1958,7 @@ def list_transactions() -> Any:
                     "to_office.code",
                     "to_office.name",
                     "handled_by.full_name",
+                    "handled_by_profile.full_name",
                 ],
             )
         ]
@@ -1076,6 +1967,8 @@ def list_transactions() -> Any:
 
 
 @app.route("/api/transactions/<tx_id>", methods=["DELETE"])
+@login_required
+@role_required("staff")
 @handle_api_error
 def delete_transaction(tx_id: str) -> Any:
     valid_id = require_uuid(tx_id, "transaction_id")
