@@ -639,7 +639,11 @@ ON CONFLICT (id) DO NOTHING;
 -- -----------------------------------------------------------------------------
 -- 14. HUMAN-READABLE SUPABASE VIEWS (Resolve UUIDs to Names & Office Codes)
 -- -----------------------------------------------------------------------------
-CREATE OR REPLACE VIEW public.v_transaction_history
+DROP VIEW IF EXISTS public.v_transaction_history;
+DROP VIEW IF EXISTS public.v_documents_overview;
+DROP VIEW IF EXISTS public.v_contacts_directory;
+
+CREATE VIEW public.v_transaction_history
 WITH (security_invoker = true) AS
 SELECT
     dt.id AS transaction_id,
@@ -668,7 +672,7 @@ LEFT JOIN public.contacts hb ON hb.id = dt.handled_by_id
 LEFT JOIN public.profiles hp ON hp.id = dt.handled_by_profile_id
 ORDER BY dt.transaction_date DESC, dt.created_at DESC;
 
-CREATE OR REPLACE VIEW public.v_documents_overview
+CREATE VIEW public.v_documents_overview
 WITH (security_invoker = true) AS
 SELECT
     d.id AS document_id,
@@ -702,7 +706,7 @@ LEFT JOIN public.offices co ON co.id = d.current_office_id
 LEFT JOIN public.contacts ap ON ap.id = d.assigned_personnel_id
 ORDER BY d.date_received_or_sent DESC, d.created_at DESC;
 
-CREATE OR REPLACE VIEW public.v_contacts_directory
+CREATE VIEW public.v_contacts_directory
 WITH (security_invoker = true) AS
 SELECT
     c.id AS contact_id,
