@@ -603,6 +603,45 @@ def matches_search(record: dict[str, Any], query: str, fields: list[str]) -> boo
     return False
 
 
+def get_client_ip() -> str | None:
+    forwarded = request.headers.get("X-Forwarded-For")
+    if forwarded:
+        return forwarded.split(",")[0].strip()[:64]
+    return (request.remote_addr or "")[:64] or None
+
+
+def record_audit_log(
+    client: Client,
+    action: str,
+    entity_type: str,
+    entity_id: str | None = None,
+    entity_label: str | None = None,
+    details: str | None = None,
+    actor: dict[str, Any] | None = None,
+) -> None:
+    """Persist an activity record to audit_logs without interrupting primary workflows."""
+    try:
+        resolved = actor or get_current_user()
+        if not resolved:
+            return
+        actor_office = resolved.get("office") or {}
+        payload = {
+            "actor_profile_id": clean_uuid(resolved.get("id"), "actor_profile_id") if resolved.get("id") else None,
+            "actor_name": resolved.get("full_name") or resolved.get("email") or "System",
+            "actor_role": resolved.get("role"),
+            "actor_office_code": resolved.get("office_code") or actor_office.get("code"),
+            "action": action,
+            "entity_type": entity_type,
+            "entity_id": clean_uuid(entity_id, "entity_id") if entity_id else None,
+            "entity_label": clean_str(entity_label),
+            "details": clean_str(details),
+            "ip_address": get_client_ip(),
+        }
+        client.table("audit_logs").insert(payload).execute()
+    except Exception:
+        pass
+
+
 # -----------------------------------------------------------------------------
 # SUPABASE STORAGE ATTACHMENT HELPERS
 # -----------------------------------------------------------------------------
@@ -727,6 +766,17 @@ def login_page() -> Any:
 
 @app.route("/logout")
 def logout_page() -> Any:
+    user = get_current_user()
+    if user:
+        record_audit_log(
+            get_base_supabase(),
+            "USER_LOGOUT",
+            "profile",
+            entity_id=user["id"],
+            entity_label=user["email"],
+            details=f"Signed out of {user['role']} portal.",
+            actor=user,
+        )
     session.clear()
     return redirect(url_for("login_page"))
 
@@ -871,6 +921,16 @@ def auth_register() -> Any:
     db_client.table("profiles").upsert(profile_payload, on_conflict="id").execute()
     profile = fetch_enriched_profile(db_client, user_id) or profile_payload
 
+    record_audit_log(
+        db_client,
+        "USER_REGISTERED",
+        "profile",
+        entity_id=user_id,
+        entity_label=email,
+        details=f"Registered {role} account ({full_name}).",
+        actor=profile,
+    )
+
     if auth_session and getattr(auth_session, "access_token", None):
         session_user = _populate_session_from_profile(profile, auth_session)
         return (
@@ -932,12 +992,32 @@ def auth_login() -> Any:
         )
 
     session_user = _populate_session_from_profile(profile, auth_resp.session)
+    record_audit_log(
+        db_client,
+        "USER_LOGIN",
+        "profile",
+        entity_id=profile["id"],
+        entity_label=email,
+        details=f"Signed into {profile['role']} portal.",
+        actor=session_user,
+    )
     redirect_url = url_for("student_portal" if profile["role"] == "student" else "staff_portal")
     return jsonify({"user": session_user, "redirect_url": redirect_url, "message": "Login successful."})
 
 
 @app.route("/api/auth/logout", methods=["POST"])
 def auth_logout() -> Any:
+    user = get_current_user()
+    if user:
+        record_audit_log(
+            get_base_supabase(),
+            "USER_LOGOUT",
+            "profile",
+            entity_id=user["id"],
+            entity_label=user["email"],
+            details=f"Signed out of {user['role']} portal.",
+            actor=user,
+        )
     session.clear()
     return jsonify({"message": "Logged out successfully.", "redirect_url": url_for("login_page")})
 
@@ -1130,6 +1210,15 @@ def create_student_document() -> Any:
         else None
     )
 
+    record_audit_log(
+        client,
+        "STUDENT_SUBMITTED_DOCUMENT",
+        "document",
+        entity_id=new_doc_id,
+        entity_label=reference_no,
+        details=f"Submitted '{subject}' ({document_type}) with {len(uploaded_attachments)} attachment(s).",
+    )
+
     return (
         jsonify(
             {
@@ -1177,6 +1266,14 @@ def upload_document_attachments(doc_id: str) -> Any:
 
     created = upload_prepared_attachments(client, valid_id, user["id"], prepared)
     enriched_doc = fetch_enriched_document(client, valid_id)
+    record_audit_log(
+        client,
+        "ATTACHMENT_UPLOADED",
+        "attachment",
+        entity_id=valid_id,
+        entity_label=doc.get("reference_no"),
+        details=f"Uploaded {len(created)} attachment(s): {', '.join(a.get('file_name', '') for a in created)}.",
+    )
     return (
         jsonify(
             {
@@ -1216,6 +1313,14 @@ def delete_document_attachment(doc_id: str, att_id: str) -> Any:
         raise NotFoundError("Attachment not found.")
 
     remove_storage_objects(client, resp.data)
+    record_audit_log(
+        client,
+        "ATTACHMENT_DELETED",
+        "attachment",
+        entity_id=valid_doc_id,
+        entity_label=doc.get("reference_no"),
+        details=f"Deleted attachment '{resp.data[0].get('file_name')}'.",
+    )
     return jsonify({"message": "Attachment deleted.", "id": valid_att_id})
 
 
@@ -1407,6 +1512,14 @@ def create_contact() -> Any:
         raise AppError("Failed to create contact record.", status_code=500, code="INSERT_FAILED")
 
     enriched = fetch_enriched_contact(client, resp.data[0]["id"]) or resp.data[0]
+    record_audit_log(
+        client,
+        "CONTACT_CREATED",
+        "contact",
+        entity_id=enriched.get("id"),
+        entity_label=full_name,
+        details=f"Added {'staff' if is_staff else 'external'} contact to directory.",
+    )
     return jsonify({"contact": enriched, "message": "Contact added successfully."}), 201
 
 
@@ -1448,6 +1561,14 @@ def update_contact(contact_id: str) -> Any:
 
     client.table("contacts").update(update_fields).eq("id", valid_id).execute()
     enriched = fetch_enriched_contact(client, valid_id)
+    record_audit_log(
+        client,
+        "CONTACT_UPDATED",
+        "contact",
+        entity_id=valid_id,
+        entity_label=(enriched or existing).get("full_name"),
+        details=f"Updated directory fields: {', '.join(update_fields.keys())}.",
+    )
     return jsonify({"contact": enriched, "message": "Contact updated successfully."})
 
 
@@ -1463,6 +1584,14 @@ def delete_contact(contact_id: str) -> Any:
     if not resp.data:
         raise NotFoundError("Contact record not found.")
 
+    record_audit_log(
+        client,
+        "CONTACT_DELETED",
+        "contact",
+        entity_id=valid_id,
+        entity_label=resp.data[0].get("full_name"),
+        details="Deleted contact from EVSU-OC directory.",
+    )
     return jsonify({"message": "Contact deleted successfully.", "id": valid_id})
 
 
@@ -1683,6 +1812,15 @@ def create_document() -> Any:
         else None
     )
 
+    record_audit_log(
+        client,
+        "DOCUMENT_REGISTERED",
+        "document",
+        entity_id=new_doc_id,
+        entity_label=reference_no,
+        details=f"Registered {direction} {document_type}: '{subject}' ({len(uploaded_attachments)} attachment(s)).",
+    )
+
     return (
         jsonify(
             {
@@ -1765,6 +1903,15 @@ def update_document(doc_id: str) -> Any:
     update_fields["updated_at"] = datetime.now(PH_TZ).isoformat()
     client.table("documents").update(update_fields).eq("id", valid_id).execute()
     enriched_doc = fetch_enriched_document(client, valid_id)
+    changed_cols = [k for k in update_fields if k != "updated_at"]
+    record_audit_log(
+        client,
+        "DOCUMENT_UPDATED",
+        "document",
+        entity_id=valid_id,
+        entity_label=(enriched_doc or existing).get("reference_no"),
+        details=f"Edited document fields: {', '.join(changed_cols)}.",
+    )
     return jsonify({"document": enriched_doc, "message": "Document updated successfully."})
 
 
@@ -1785,6 +1932,14 @@ def delete_document(doc_id: str) -> Any:
     if not resp.data:
         raise NotFoundError("Document not found.")
 
+    record_audit_log(
+        client,
+        "DOCUMENT_DELETED",
+        "document",
+        entity_id=valid_id,
+        entity_label=existing.get("reference_no"),
+        details=f"Deleted document '{existing.get('subject')}' and its attachments/history.",
+    )
     return jsonify({"message": "Document, attachments, and transaction history deleted.", "id": valid_id})
 
 
@@ -1864,6 +2019,15 @@ def route_document(doc_id: str) -> Any:
         fetch_enriched_transaction(client, tx_resp.data[0]["id"])
         if tx_resp.data
         else None
+    )
+
+    record_audit_log(
+        client,
+        "DOCUMENT_ROUTED",
+        "document",
+        entity_id=valid_id,
+        entity_label=existing.get("reference_no"),
+        details=f"{action_type} -> status '{status_after}'." + (f" Remarks: {remarks}" if remarks else ""),
     )
 
     return (
@@ -1978,7 +2142,63 @@ def delete_transaction(tx_id: str) -> Any:
     if not resp.data:
         raise NotFoundError("Transaction log entry not found.")
 
+    record_audit_log(
+        client,
+        "TRANSACTION_DELETED",
+        "transaction",
+        entity_id=valid_id,
+        entity_label=resp.data[0].get("action_type"),
+        details="Deleted transaction entry from audit history.",
+    )
     return jsonify({"message": "Transaction log entry deleted.", "id": valid_id})
+
+
+# -----------------------------------------------------------------------------
+# STAFF SYSTEM AUDIT TRAIL
+# -----------------------------------------------------------------------------
+@app.route("/api/audit-logs", methods=["GET"])
+@login_required
+@role_required("staff")
+@handle_api_error
+def list_audit_logs() -> Any:
+    client = get_supabase()
+    try:
+        query = client.table("audit_logs").select("*")
+
+        action_filter = clean_str(request.args.get("action"))
+        if action_filter:
+            query = query.eq("action", action_filter)
+
+        actor_role = clean_str(request.args.get("actor_role"))
+        if actor_role:
+            query = query.eq("actor_role", actor_role)
+
+        entity_type = clean_str(request.args.get("entity_type"))
+        if entity_type:
+            query = query.eq("entity_type", entity_type)
+
+        resp = query.order("created_at", desc=True).limit(1000).execute()
+        logs = resp.data or []
+    except APIError as exc:
+        pg_code = getattr(exc, "code", None) or ""
+        msg = getattr(exc, "message", None) or str(exc)
+        if pg_code == "PGRST205" or "Could not find the table" in msg:
+            return jsonify({"logs": [], "count": 0, "audit_ready": False})
+        raise
+
+    search = clean_str(request.args.get("search"))
+    if search:
+        logs = [
+            entry
+            for entry in logs
+            if matches_search(
+                entry,
+                search,
+                ["actor_name", "actor_role", "actor_office_code", "action", "entity_type", "entity_label", "details", "ip_address"],
+            )
+        ]
+
+    return jsonify({"logs": logs, "count": len(logs), "audit_ready": True})
 
 
 if __name__ == "__main__":

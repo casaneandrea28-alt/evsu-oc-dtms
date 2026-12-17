@@ -232,6 +232,27 @@ ALTER TABLE public.document_transactions
     CHECK (status_after IN ('Received', 'Pending', 'Forwarded', 'Acknowledged', 'Completed', 'Returned'));
 
 -- -----------------------------------------------------------------------------
+-- 6B. SYSTEM AUDIT LOGS TABLE (Staff & Student Activity Trail)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.audit_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    actor_profile_id UUID
+        CONSTRAINT fk_audit_logs_actor_profile
+        REFERENCES public.profiles(id)
+        ON DELETE SET NULL,
+    actor_name VARCHAR(150) NOT NULL,
+    actor_role VARCHAR(20),
+    actor_office_code VARCHAR(20),
+    action VARCHAR(60) NOT NULL,
+    entity_type VARCHAR(40) NOT NULL,
+    entity_id UUID,
+    entity_label VARCHAR(255),
+    details TEXT,
+    ip_address VARCHAR(64),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- -----------------------------------------------------------------------------
 -- 7. INDEXES FOR FAST FILTERING & ROUTING QUERIES
 -- -----------------------------------------------------------------------------
 CREATE INDEX IF NOT EXISTS idx_offices_category ON public.offices(category);
@@ -265,6 +286,11 @@ CREATE INDEX IF NOT EXISTS idx_transactions_to_office ON public.document_transac
 CREATE INDEX IF NOT EXISTS idx_transactions_handled_by ON public.document_transactions(handled_by_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_handled_by_profile ON public.document_transactions(handled_by_profile_id);
 
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON public.audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON public.audit_logs(action);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_profile ON public.audit_logs(actor_profile_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_entity_type ON public.audit_logs(entity_type);
+
 -- -----------------------------------------------------------------------------
 -- 8. AUTO-UPDATE TRIGGER FOR documents.updated_at
 -- -----------------------------------------------------------------------------
@@ -297,6 +323,7 @@ ALTER TABLE public.contacts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.document_attachments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.document_transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Allow full access to offices for DTMS app" ON public.offices;
 CREATE POLICY "Allow full access to offices for DTMS app"
@@ -326,6 +353,11 @@ CREATE POLICY "Allow full access to document_attachments for DTMS app"
 DROP POLICY IF EXISTS "Allow full access to document_transactions for DTMS app" ON public.document_transactions;
 CREATE POLICY "Allow full access to document_transactions for DTMS app"
     ON public.document_transactions FOR ALL TO anon, authenticated
+    USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow full access to audit_logs for DTMS app" ON public.audit_logs;
+CREATE POLICY "Allow full access to audit_logs for DTMS app"
+    ON public.audit_logs FOR ALL TO anon, authenticated
     USING (true) WITH CHECK (true);
 
 -- -----------------------------------------------------------------------------
@@ -642,6 +674,7 @@ ON CONFLICT (id) DO NOTHING;
 DROP VIEW IF EXISTS public.v_transaction_history;
 DROP VIEW IF EXISTS public.v_documents_overview;
 DROP VIEW IF EXISTS public.v_contacts_directory;
+DROP VIEW IF EXISTS public.v_audit_logs;
 
 CREATE VIEW public.v_transaction_history
 WITH (security_invoker = true) AS
@@ -723,7 +756,24 @@ FROM public.contacts c
 LEFT JOIN public.offices o ON o.id = c.office_id
 ORDER BY c.is_staff DESC, c.full_name ASC;
 
-GRANT SELECT ON public.v_transaction_history, public.v_documents_overview, public.v_contacts_directory
+CREATE VIEW public.v_audit_logs
+WITH (security_invoker = true) AS
+SELECT
+    al.id AS audit_id,
+    TO_CHAR(al.created_at AT TIME ZONE 'Asia/Manila', 'Mon DD, YYYY HH12:MI:SS AM') AS timestamp_pht,
+    al.actor_name,
+    al.actor_role,
+    al.actor_office_code,
+    al.action,
+    al.entity_type,
+    al.entity_label,
+    al.details,
+    al.ip_address,
+    al.created_at
+FROM public.audit_logs al
+ORDER BY al.created_at DESC;
+
+GRANT SELECT ON public.v_transaction_history, public.v_documents_overview, public.v_contacts_directory, public.v_audit_logs
     TO anon, authenticated, service_role;
 
 -- Refresh PostgREST schema cache immediately
